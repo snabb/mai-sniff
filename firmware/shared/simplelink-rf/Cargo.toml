@@ -1,0 +1,11 @@
+[package]
+name = "simplelink-rf"
+description = "BLE reception through TI's SimpleLink RF driver"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/snabb/mai-ccsniff"
+publish = false
+
+[dependencies]
+simplelink-sys = { path = "../simplelink-sys" }

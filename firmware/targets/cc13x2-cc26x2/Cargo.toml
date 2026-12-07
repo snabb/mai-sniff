@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = ["chips/cc2652p", "boards/zbdongle-p"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/snabb/mai-ccsniff"
+publish = false
+
+[workspace.dependencies]
+cc2652p = { path = "chips/cc2652p" }
+ccsniff-ble = { path = "../../../crates/ccsniff-ble" }
+ccsniff-proto = { path = "../../../crates/ccsniff-proto" }
+simplelink-sys = { path = "../../shared/simplelink-sys", features = ["cc13x2_cc26x2"] }
+simplelink-rf = { path = "../../shared/simplelink-rf" }
+cortex-m = { version = "0.7.10", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7.7"
+cc = "1.13"
+
+[profile.dev]
+opt-level = "s"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = true

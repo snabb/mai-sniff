@@ -1,0 +1,13 @@
+[package]
+name = "cc2652p"
+description = "CC2652P memory map and runtime glue"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+simplelink-sys.workspace = true
+cortex-m.workspace = true
+cortex-m-rt.workspace = true

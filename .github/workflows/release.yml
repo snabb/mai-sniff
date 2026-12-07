@@ -1,0 +1,89 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  firmware:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/firmware-toolchain
+      - name: Build
+        working-directory: firmware/targets/cc13x2-cc26x2
+        run: cargo build --release --locked
+      - name: Package
+        run: |
+          name="mai-ccsniff-firmware-zbdongle-p-$GITHUB_REF_NAME"
+          mkdir "$name"
+          elf=target/thumbv7em-none-eabihf/release/ccsniff-zbdongle-p
+          cp "$elf" "$name/ccsniff-zbdongle-p.elf"
+          arm-none-eabi-objcopy -O ihex "$elf" "$name/ccsniff-zbdongle-p.hex"
+          cp README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$name/"
+          tar -czf "$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: firmware
+          path: "*.tar.gz"
+
+  host:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-26.04
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-11-15
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - name: Tag matches the crate version
+        run: |
+          version=$(cargo pkgid -p mai-ccsniff | sed 's/.*[#@]//')
+          [ "$GITHUB_REF_NAME" = "v$version" ] ||
+            { echo "::error::tag $GITHUB_REF_NAME, crate version $version"; exit 1; }
+      # musl links statically, so the binary runs on any Linux of that architecture.
+      - run: cargo build --release --locked -p mai-ccsniff --target ${{ matrix.target }}
+      - name: Package
+        run: |
+          name="mai-ccsniff-$GITHUB_REF_NAME-${{ matrix.target }}"
+          mkdir "$name"
+          cp target/${{ matrix.target }}/release/mai-ccsniff "$name/"
+          cp README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$name/"
+          tar -czf "$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-${{ matrix.target }}
+          path: "*.tar.gz"
+
+  release:
+    needs: [firmware, host]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - run: sha256sum -- *.tar.gz > SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --generate-notes -- *.tar.gz SHA256SUMS

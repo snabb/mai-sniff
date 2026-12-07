@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  host:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-11-15
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - name: Third-party notices match the lockfiles
+        run: |
+          hash=$(cat Cargo.lock firmware/targets/cc13x2-cc26x2/Cargo.lock | sha256sum | cut -d' ' -f1)
+          grep -q "Cargo.lock sha256 $hash" THIRD_PARTY_NOTICES.md ||
+            { echo "::error::THIRD_PARTY_NOTICES.md is stale: run tools/gen-notices.py"; exit 1; }
+
+  firmware:
+    runs-on: ubuntu-26.04
+    defaults:
+      run:
+        working-directory: firmware/targets/cc13x2-cc26x2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/firmware-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # .cargo/config.toml at the root puts every workspace's output in target/.
+          workspaces: firmware/targets/cc13x2-cc26x2 -> ../../../target
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --release --locked -- -D warnings
+      - run: cargo build --release --locked

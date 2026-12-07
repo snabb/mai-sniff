@@ -1,0 +1,15 @@
+[package]
+name = "ccsniff-proto"
+description = "Wire protocol between the mai-ccsniff firmware and the host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+postcard.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+heapless.workspace = true

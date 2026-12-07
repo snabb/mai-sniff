@@ -1,0 +1,4 @@
+[build]
+# One target directory for the host workspace and every nested firmware
+# workspace, which find this file by walking up.
+target-dir = "target"

@@ -1,0 +1,34 @@
+name: Firmware toolchain
+description: Rust for thumbv7em, arm-none-eabi-gcc, one LLVM for bindgen and the SimpleLink SDK
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-11-15
+      with:
+        toolchain: stable
+        targets: thumbv7em-none-eabihf
+        components: rustfmt, clippy
+
+    # The runner image has several LLVM versions; clang-sys would otherwise
+    # take the newest libclang, whose builtin headers then clash with those of
+    # the clang binary bindgen asks for include paths.
+    # The values written to GITHUB_ENV come from the runner image, not from input.
+    - name: Install arm-none-eabi-gcc and pin bindgen to one LLVM
+      shell: bash
+      run: | # zizmor: ignore[github-env]
+        version=$(clang -dumpversion | cut -d. -f1)
+        sudo apt-get update
+        sudo apt-get install --yes gcc-arm-none-eabi libnewlib-arm-none-eabi "libclang-$version-dev"
+        echo "CLANG_PATH=$(command -v clang)" >> "$GITHUB_ENV"
+        echo "LIBCLANG_PATH=/usr/lib/llvm-$version/lib" >> "$GITHUB_ENV"
+
+    # Only the directories the build reads: the whole SDK is several GB.
+    - name: Fetch the SimpleLink SDK
+      shell: bash
+      run: | # zizmor: ignore[github-env]
+        sdk="$RUNNER_TEMP/simplelink-lowpower-f2-sdk"
+        git clone --quiet --depth 1 --branch lpf2-8.33.00.16 --filter=blob:none --sparse \
+          https://github.com/TexasInstruments/simplelink-lowpower-f2-sdk "$sdk"
+        git -C "$sdk" sparse-checkout set .metadata kernel/nortos source/ti/devices/cc13x2_cc26x2 \
+          source/ti/drivers source/ti/log
+        echo "SIMPLELINK_SDK_DIR=$sdk" >> "$GITHUB_ENV"

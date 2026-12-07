@@ -1,0 +1,50 @@
+// SONOFF ZBDongle-P (CC2652P1FRGZ). Regenerate with tools/gen-board-config.sh.
+//
+// No SysConfig board: the LaunchPad boards force the CC13X2 device family.
+// RF front end follows the CC1352P-2 LaunchPad (switch on DIO28/29/30, 20 dBm
+// PA on 2.4 GHz), as in Z-Stack builds for this dongle.
+// @cliArgs --device CC2652P1FRGZ --package RGZ --rtos nortos
+
+var power = scripting.addModule("/ti/drivers/Power");
+// Standby would stop the UART and radio clocks mid-capture.
+power.policyFunction = "PowerCC26XX_doWFI";
+
+var RF = scripting.addModule("/ti/drivers/RF");
+// Switching is implemented in c/rf_switch.c.
+RF.pinSelectionAntenna = 3;
+RF.rfAntennaPin0.$assign = "DIO_28";
+RF.rfAntennaPin0Instance.$name = "CONFIG_RF_24GHZ";
+RF.rfAntennaPin1.$assign = "DIO_29";
+RF.rfAntennaPin1Instance.$name = "CONFIG_RF_HIGH_PA";
+RF.rfAntennaPin2.$assign = "DIO_30";
+RF.rfAntennaPin2Instance.$name = "CONFIG_RF_SUB1GHZ";
+RF.globalEventMask = ["RF_GlobalEventRadioSetup", "RF_GlobalEventRadioPowerDown"];
+
+var custom = scripting.addModule("/ti/devices/radioconfig/custom");
+custom.ble = ["bt5le1m"];
+custom.ieee = ["ieee154"];
+// Lifts the generic receiver's 37-byte length limit; see c/ccsniff_overrides.h.
+custom.radioConfigbt5le1m.codeExportConfig.appOverride = "ccsniff_overrides.h";
+custom.radioConfigbt5le1m.codeExportConfig.appOverrideMacro = "CCSNIFF_BLE_OVERRIDES";
+
+var rfDesign = scripting.addModule("/ti/devices/radioconfig/rfdesign");
+rfDesign.rfDesign = "LAUNCHXL-CC1352P-2";
+
+var UART2 = scripting.addModule("/ti/drivers/UART2");
+var uart2 = UART2.addInstance();
+uart2.$name = "CONFIG_UART2_0";
+// To the CP2102N. No flow control: its DTR/RTS drive reset and the
+// bootloader backdoor instead.
+uart2.uart.txPin.$assign = "DIO_13";
+uart2.uart.rxPin.$assign = "DIO_12";
+uart2.rxRingBufferSize = 512;
+// Writes return once copied here, so the main loop keeps up with the radio.
+uart2.txRingBufferSize = 4096;
+
+var ccfg = scripting.addModule("/ti/devices/CCFG");
+// What Sniffle's working build for this dongle uses.
+ccfg.srcClkLF = "LF XOSC";
+ccfg.enableBootloader = true;
+ccfg.enableBootloaderBackdoor = true;
+ccfg.dioBootloaderBackdoor = 15;
+ccfg.levelBootloaderBackdoor = "Active low";

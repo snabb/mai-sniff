@@ -1,0 +1,17 @@
+[package]
+name = "simplelink-sys"
+description = "TI SimpleLink low-power F2 SDK drivers (RF, Power, UART2, nortos DPL) built from source"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/snabb/mai-ccsniff"
+publish = false
+links = "simplelink"
+
+[features]
+# Exactly one device family.
+cc13x2_cc26x2 = []
+
+[build-dependencies]
+bindgen = "0.73"
+cc = "1.13"

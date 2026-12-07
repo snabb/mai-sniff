@@ -1,0 +1,16 @@
+[package]
+name = "mai-ccsniff"
+description = "BLE and IEEE 802.15.4 sniffer for TI CC26xx dongles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ccsniff-ble.workspace = true
+ccsniff-host.workspace = true
+ccsniff-proto.workspace = true
+ctrlc.workspace = true
+anyhow.workspace = true
+clap.workspace = true
