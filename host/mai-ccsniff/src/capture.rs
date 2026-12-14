@@ -16,6 +16,7 @@ use ccsniff_ble::{
     AdvFilter, AdvKind, AdvPdu, AdvPduType, AuxPduType, AuxPhy, AuxTypes, Control, DataPdu,
     Encryption,
 };
+use ccsniff_host::board::Dongle;
 use ccsniff_host::device::Device;
 use ccsniff_host::pcap::{self, linktype};
 use ccsniff_proto::{
@@ -413,14 +414,14 @@ pub fn stream(
 }
 
 /// `capture ble`: run until Ctrl-C.
-pub fn ble(port: &Path, args: &BleArgs) -> Result<()> {
-    run(port, &Target::Ble(args.rx()?), &args.output)
+pub fn ble(dongle: &Dongle, args: &BleArgs) -> Result<()> {
+    run(dongle, &Target::Ble(args.rx()?), &args.output)
 }
 
 /// `capture 802154`: run until Ctrl-C.
-pub fn ieee802154(port: &Path, args: &Ieee802154Args) -> Result<()> {
+pub fn ieee802154(dongle: &Dongle, args: &Ieee802154Args) -> Result<()> {
     run(
-        port,
+        dongle,
         &Target::Ieee802154(Ieee802154Rx {
             bad_fcs: args.output.bad_crc,
             min_rssi_dbm: args.output.min_rssi.unwrap_or(i8::MIN),
@@ -430,10 +431,10 @@ pub fn ieee802154(port: &Path, args: &Ieee802154Args) -> Result<()> {
     )
 }
 
-fn run(port: &Path, target: &Target, args: &Output) -> Result<()> {
+fn run(dongle: &Dongle, target: &Target, args: &Output) -> Result<()> {
     let stop = stop_signal()?;
-    let (mut device, _hello) = Device::open(port)
-        .with_context(|| format!("talking to the firmware on {}", port.display()))?;
+    let (mut device, _hello) = Device::open(dongle)
+        .with_context(|| format!("talking to the firmware on {}", dongle.path.display()))?;
     let description = target.describe();
 
     let mut pcap = match &args.write {

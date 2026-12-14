@@ -4,7 +4,7 @@ Bluetooth LE and IEEE 802.15.4 sniffer for TI CC26xx USB dongles, in Rust:
 firmware for the dongle and a host tool that captures to the terminal, a
 pcapng file or Wireshark.
 
-Status: early. Only the SONOFF ZBDongle-P is supported so far.
+Status: early. Supports the SONOFF ZBDongle-P and the SMLIGHT SLZB-07p10.
 
 ## Features
 
@@ -39,7 +39,7 @@ Status: early. Only the SONOFF ZBDongle-P is supported so far.
 | Board | Chip | Status |
 |---|---|---|
 | SONOFF ZBDongle-P | CC2652P | supported |
-| SMLIGHT SLZB-07p10 | CC2674P10 | planned |
+| SMLIGHT SLZB-07p10 | CC2674P10 | supported |
 
 ## Installing
 
@@ -52,19 +52,21 @@ Flashing replaces whatever firmware the dongle runs now, such as a Zigbee
 coordinator or another sniffer. Save it first, so that it can be written back:
 
 ```sh
-mai-ccsniff backup old.bin              # the whole flash bank
-mai-ccsniff flash ccsniff-zbdongle-p.hex
-mai-ccsniff info                        # the firmware answers
-mai-ccsniff flash old.bin               # back to the old firmware
+mai-ccsniff backup old.hex                # the whole flash
+mai-ccsniff flash ccsniff-zbdongle-p.hex  # or ccsniff-slzb-07p10.hex
+mai-ccsniff info                          # the firmware answers
+mai-ccsniff flash old.hex                 # back to the old firmware
 ```
 
 Flashing uses the chip's ROM bootloader, entered by toggling the USB serial
 bridge's DTR and RTS lines. `flash` refuses an image whose CCFG would disable
-the bootloader backdoor (DIO15, active low on the ZBDongle-P), since that
+the bootloader backdoor (DIO15, active low on both dongles), since that
 would leave the dongle reachable only through cJTAG.
 
-The dongle is found under `/dev/serial/by-id`; pass `--port` when several are
-attached.
+The dongle is found under `/dev/serial/by-id`. When several are attached,
+pass `--board` (`zbdongle-p` or `slzb-07p10`) to pick the only one of that
+kind, or `--port`; give `--board` with `--port` if the port has no
+recognisable by-id name. Opening the SLZB-07p10's port restarts its firmware.
 
 ## Usage
 
@@ -196,22 +198,30 @@ The firmware needs the
 at tag `lpf2-8.33.00.16`, `arm-none-eabi-gcc` and libclang:
 
 ```sh
-rustup target add thumbv7em-none-eabihf
 export SIMPLELINK_SDK_DIR=~/src/simplelink-lowpower-f2-sdk
+
+# ZBDongle-P
+rustup target add thumbv7em-none-eabihf
 (cd firmware/targets/cc13x2-cc26x2 && cargo build --release)
 mai-ccsniff flash target/thumbv7em-none-eabihf/release/ccsniff-zbdongle-p
+
+# SLZB-07p10
+rustup target add thumbv8m.main-none-eabihf
+(cd firmware/targets/cc13x4-cc26x4 && cargo build --release)
+mai-ccsniff flash target/thumbv8m.main-none-eabihf/release/ccsniff-slzb-07p10
 ```
 
-`flash` takes ELF, Intel HEX or a raw image from `backup`. The board's
-SysConfig output is committed in
-`firmware/targets/cc13x2-cc26x2/boards/zbdongle-p/generated/`; regenerate it
-with `tools/gen-board-config.sh` after editing the board's `.syscfg` file.
+`flash` takes ELF, Intel HEX or an image from `backup`. Each board's
+SysConfig output is committed in its `boards/<board>/generated/` directory;
+regenerate it with `tools/gen-board-config.sh` after editing the board's
+`.syscfg` file.
 
 ## Sources
 
 The protocol handling is written from the Bluetooth Core Specification 6.3
 and IEEE 802.15.4, and the radio and bootloader handling from TI's
-CC13x2/CC26x2 Technical Reference Manual (SWCU185) and SimpleLink SDK.
+CC13x2/CC26x2 and CC13x4/CC26x4 Technical Reference Manuals (SWCU185, SWCU194)
+and SimpleLink SDK.
 
 mai-ccsniff is not affiliated with or endorsed by Texas Instruments, SONOFF
 (ITEAD) or SMLIGHT.

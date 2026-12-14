@@ -12,46 +12,62 @@ struct Family {
     /// `ti/devices/<dir>`.
     dir: &'static str,
     define: &'static str,
+    /// Rust target, for bindgen.
+    target: &'static str,
     cflags: &'static [&'static str],
-    sources: &'static [&'static str],
+    /// The RF core patches the family's SysConfig radio config references,
+    /// under `ti/devices/<dir>/rf_patches`.
+    rf_patches: &'static [&'static str],
 }
 
 const CC13X2_CC26X2: Family = Family {
     dir: "cc13x2_cc26x2",
     define: "DeviceFamily_CC26X2",
+    target: "thumbv7em-none-eabihf",
     cflags: &["-mcpu=cortex-m4", "-mfpu=fpv4-sp-d16", "-mfloat-abi=hard"],
-    sources: &[
-        "source/ti/drivers/GPIO.c",
-        "source/ti/drivers/gpio/GPIOCC26XX.c",
-        "source/ti/drivers/gpio/GPIOCC26X2.c",
-        "source/ti/drivers/dma/UDMACC26XX.c",
-        "source/ti/drivers/power/PowerCC26X2.c",
-        "source/ti/drivers/power/PowerCC26X2_calibrateRCOSC.c",
-        "source/ti/drivers/power/PowerCC26X2_calibrateRCOSC_helpers.c",
-        "source/ti/drivers/power/PowerCC26X2_helpers.c",
-        "source/ti/drivers/rf/RFCC26X2_multiMode.c",
-        "source/ti/drivers/Temperature.c",
-        "source/ti/drivers/temperature/TemperatureCC26X2.c",
-        "source/ti/drivers/UART2.c",
-        "source/ti/drivers/uart2/UART2CC26X2.c",
-        "source/ti/drivers/utils/List.c",
-        "source/ti/drivers/utils/RingBuf.c",
-        "source/ti/devices/cc13x2_cc26x2/rf_patches/rf_patch_cpe_bt5.c",
-        "source/ti/devices/cc13x2_cc26x2/rf_patches/rf_patch_cpe_ieee_802_15_4.c",
-        "kernel/nortos/NoRTOS.c",
-        "kernel/nortos/dpl/ClockPTimer_nortos.c",
-        "kernel/nortos/dpl/DebugP_nortos.c",
-        "kernel/nortos/dpl/HwiPCC26XX_nortos.c",
-        "kernel/nortos/dpl/MutexP_nortos.c",
-        "kernel/nortos/dpl/PowerCC26X2_nortos.c",
-        "kernel/nortos/dpl/QueueP_nortos.c",
-        "kernel/nortos/dpl/SemaphoreP_nortos.c",
-        "kernel/nortos/dpl/SwiP_nortos.c",
-        "kernel/nortos/dpl/SystemP_nortos.c",
-        "kernel/nortos/dpl/TimerPCC26XX_nortos.c",
-        "kernel/nortos/dpl/TimestampPCC26XX_nortos.c",
-    ],
+    rf_patches: &["rf_patch_cpe_bt5.c", "rf_patch_cpe_ieee_802_15_4.c"],
 };
+
+/// Built secure-only, without TF-M (`TFM_ENABLED` unset), as TI's
+/// `SOURCES_SEC_ONLY_CC13X4_CC26X3_CC26X4` libraries are.
+const CC13X4_CC26X4: Family = Family {
+    dir: "cc13x4_cc26x4",
+    define: "DeviceFamily_CC26X4",
+    target: "thumbv8m.main-none-eabihf",
+    cflags: &["-mcpu=cortex-m33", "-mfpu=fpv5-sp-d16", "-mfloat-abi=hard"],
+    rf_patches: &["rf_patch_cpe_multi_protocol.c"],
+};
+
+/// The same drivers and nortos DPL serve both families.
+const SOURCES: &[&str] = &[
+    "source/ti/drivers/GPIO.c",
+    "source/ti/drivers/gpio/GPIOCC26XX.c",
+    "source/ti/drivers/gpio/GPIOCC26X2.c",
+    "source/ti/drivers/dma/UDMACC26XX.c",
+    "source/ti/drivers/power/PowerCC26X2.c",
+    "source/ti/drivers/power/PowerCC26X2_calibrateRCOSC.c",
+    "source/ti/drivers/power/PowerCC26X2_calibrateRCOSC_helpers.c",
+    "source/ti/drivers/power/PowerCC26X2_helpers.c",
+    "source/ti/drivers/rf/RFCC26X2_multiMode.c",
+    "source/ti/drivers/Temperature.c",
+    "source/ti/drivers/temperature/TemperatureCC26X2.c",
+    "source/ti/drivers/UART2.c",
+    "source/ti/drivers/uart2/UART2CC26X2.c",
+    "source/ti/drivers/utils/List.c",
+    "source/ti/drivers/utils/RingBuf.c",
+    "kernel/nortos/NoRTOS.c",
+    "kernel/nortos/dpl/ClockPTimer_nortos.c",
+    "kernel/nortos/dpl/DebugP_nortos.c",
+    "kernel/nortos/dpl/HwiPCC26XX_nortos.c",
+    "kernel/nortos/dpl/MutexP_nortos.c",
+    "kernel/nortos/dpl/PowerCC26X2_nortos.c",
+    "kernel/nortos/dpl/QueueP_nortos.c",
+    "kernel/nortos/dpl/SemaphoreP_nortos.c",
+    "kernel/nortos/dpl/SwiP_nortos.c",
+    "kernel/nortos/dpl/SystemP_nortos.c",
+    "kernel/nortos/dpl/TimerPCC26XX_nortos.c",
+    "kernel/nortos/dpl/TimestampPCC26XX_nortos.c",
+];
 
 fn main() {
     println!("cargo:rerun-if-env-changed=SIMPLELINK_SDK_DIR");
@@ -65,6 +81,8 @@ fn main() {
 
     let family = if cfg!(feature = "cc13x2_cc26x2") {
         CC13X2_CC26X2
+    } else if cfg!(feature = "cc13x4_cc26x4") {
+        CC13X4_CC26X4
     } else {
         panic!("enable one device family feature of simplelink-sys");
     };
@@ -88,10 +106,8 @@ fn main() {
     for flag in family.cflags {
         build.flag(flag);
     }
-    let driverlib = sdk
-        .join("source/ti/devices")
-        .join(family.dir)
-        .join("driverlib");
+    let devices = sdk.join("source/ti/devices").join(family.dir);
+    let driverlib = devices.join("driverlib");
     let mut driverlib_sources: Vec<PathBuf> = std::fs::read_dir(&driverlib)
         .expect("reading driverlib")
         .map(|e| e.expect("reading driverlib").path())
@@ -99,7 +115,13 @@ fn main() {
         .collect();
     driverlib_sources.sort();
     build
-        .files(family.sources.iter().map(|s| sdk.join(s)))
+        .files(SOURCES.iter().map(|s| sdk.join(s)))
+        .files(
+            family
+                .rf_patches
+                .iter()
+                .map(|p| devices.join("rf_patches").join(p)),
+        )
         .files(driverlib_sources)
         .file("c/aes.c")
         .file("c/pre_init.c")
@@ -117,13 +139,13 @@ fn main() {
         .header("wrapper.h")
         .use_core()
         .ctypes_prefix("core::ffi")
-        .clang_arg("--target=thumbv7em-none-eabihf")
+        .clang_arg(format!("--target={}", family.target))
         // clang's own stdint.h etc. suffice; without this it include_nexts the
         // host's glibc headers.
         .clang_arg("-ffreestanding")
         // arm-none-eabi-gcc defaults to short enums (Tag_ABI_enum_size: small),
-        // clang's thumbv7em target does not; struct layouts such as
-        // UART2_Params must match the C objects.
+        // clang's thumb targets do not; struct layouts such as UART2_Params
+        // must match the C objects.
         .clang_arg("-fshort-enums")
         .clang_arg(format!("-D{}", family.define))
         .allowlist_file(r".*/ti/drivers/(GPIO|Power|UART2|dpl/HwiP|dpl/SwiP|rf/RF|rf/RFCC26X2)\.h")

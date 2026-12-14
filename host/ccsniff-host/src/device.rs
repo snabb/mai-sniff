@@ -3,7 +3,6 @@
 //! Talking to the running mai-ccsniff firmware.
 
 use std::io::{Read, Write};
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use ccsniff_proto::framing::{self, Framed};
@@ -12,7 +11,7 @@ use ccsniff_proto::{
 };
 use serialport::SerialPort;
 
-use crate::dongle;
+use crate::board::Dongle;
 
 /// Firmware line rate, matching `BAUD` in the board crate.
 pub const BAUD: u32 = 921_600;
@@ -50,11 +49,10 @@ pub enum Error {
     },
 }
 
-/// Bytes lost or damaged on the link since the port was opened.
+/// Bytes lost or damaged on the link since the first Hello.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LinkErrors {
-    /// Bytes skipped looking for a frame start. Text the firmware prints at
-    /// boot lands here too.
+    /// Bytes skipped looking for a frame start.
     pub skipped_bytes: u64,
     /// Frames with a bad CRC.
     pub bad_crc: u64,
@@ -70,9 +68,10 @@ pub struct Device {
 }
 
 impl Device {
-    /// Open `path` without resetting the device and check its protocol version.
-    pub fn open(path: &Path) -> Result<(Self, Hello), Error> {
-        let port = dongle::open(path, BAUD)?;
+    /// Open the dongle's port and check the firmware's protocol version.
+    /// The ZBDongle-P keeps running; a directly wired board restarts.
+    pub fn open(dongle: &Dongle) -> Result<(Self, Hello), Error> {
+        let port = dongle.open(BAUD)?;
         // Whatever arrived while nobody was reading is stale.
         port.clear(serialport::ClearBuffer::Input)?;
         let mut device = Self {
@@ -81,6 +80,8 @@ impl Device {
             errors: LinkErrors::default(),
         };
         let hello = device.hello()?;
+        // Opening restarts a directly wired board; its boot text is not damage.
+        device.errors = LinkErrors::default();
         Ok((device, hello))
     }
 

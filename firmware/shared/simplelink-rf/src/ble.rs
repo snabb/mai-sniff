@@ -14,8 +14,9 @@ pub(crate) const ELEMENT_MAX: usize = 2 + 255 + CRC_LEN + TRAILER_LEN;
 
 /// Radio setup override that raises the generic receiver's length limit
 /// from 37 (legacy advertising) to 255: firmware parameter byte 165 = 0xFF
-/// (TRM SWCU185G Table 25-19). SmartRF Studio emits it as "Support for BLE
-/// 4.2 Data Length Extension".
+/// (TRM SWCU185G Table 25-19; SWCU194 omits it, but the CC26x4 radio
+/// honours it too). SmartRF Studio emits it as "Support for BLE 4.2 Data
+/// Length Extension".
 pub(crate) const LENGTH_OVERRIDE: u32 = 0x00ff_8a53;
 
 /// PHY to listen on.

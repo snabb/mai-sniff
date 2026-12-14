@@ -9,11 +9,10 @@ publish.workspace = true
 
 [dependencies]
 cc2652p.workspace = true
-ccsniff-ble.workspace = true
-ccsniff-proto.workspace = true
+ccsniff-app.workspace = true
 simplelink-sys.workspace = true
 simplelink-rf.workspace = true
-cortex-m.workspace = true
+simplelink-rt.workspace = true
 cortex-m-rt.workspace = true
 
 [build-dependencies]

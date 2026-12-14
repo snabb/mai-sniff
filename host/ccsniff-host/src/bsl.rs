@@ -220,11 +220,13 @@ impl<P: Read + Write> Bsl<P> {
         Ok(u32::from_be_bytes([crc[0], crc[1], crc[2], crc[3]]))
     }
 
-    /// Erase the 8 KB sector starting at `address`.
+    /// Erase the flash sector starting at `address` (8 KB on CC26x2, 2 KB on
+    /// CC26x4).
     ///
-    /// Erasing the top sector also rewrites CCFG to its factory values, which
-    /// mark the flash image invalid: the device then boots into the
-    /// bootloader until a new CCFG is written.
+    /// Erasing the sector holding CCFG (the top main sector on CC26x2, the
+    /// one at `0x5000_0000` on CC26x4) also rewrites CCFG to its factory
+    /// values, which mark the flash image invalid: the device then boots into
+    /// the bootloader until a new CCFG is written.
     pub fn sector_erase(&mut self, address: u32) -> Result<()> {
         let mut packet = [0u8; 5];
         packet[0] = CMD_SECTOR_ERASE;

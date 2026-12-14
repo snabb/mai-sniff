@@ -1,0 +1,48 @@
+// SMLIGHT SLZB-07p10 (CC2674P10). Regenerate with tools/gen-board-config.sh.
+//
+// SMLIGHT's published images carry this LaunchPad's CCFG preset (crystal
+// trim, DIO15 active-low backdoor) and use its RF switch pins, DIO28/29.
+// @cliArgs --board /ti/boards/LP_EM_CC2674P10 --rtos nortos
+
+var power = scripting.addModule("/ti/drivers/Power");
+// Standby would stop the UART and radio clocks mid-capture.
+power.policyFunction = "PowerCC26XX_doWFI";
+
+var RF = scripting.addModule("/ti/drivers/RF");
+// The LaunchPad's RF switch, on DIO28 (2.4 GHz) and DIO29 (20 dBm PA) as on
+// the SLZB-07p10; SysConfig generates its antenna switching callback.
+RF.$hardware = system.deviceData.board.components.RTC6608OU;
+RF.globalEventMask = ["RF_GlobalEventInit", "RF_GlobalEventRadioSetup", "RF_GlobalEventRadioPowerDown"];
+
+var custom = scripting.addModule("/ti/devices/radioconfig/custom");
+custom.ble = ["bt5le1m"];
+custom.ieee = ["ieee154"];
+// Lifts the generic receiver's 37-byte length limit; see c/ccsniff_overrides.h.
+custom.radioConfigbt5le1m.codeExportConfig.appOverride = "ccsniff_overrides.h";
+custom.radioConfigbt5le1m.codeExportConfig.appOverrideMacro = "CCSNIFF_BLE_OVERRIDES";
+
+var UART2 = scripting.addModule("/ti/drivers/UART2");
+var uart2 = UART2.addInstance();
+uart2.$name = "CONFIG_UART2_0";
+// To the CP2102N on DIO12/13, the LaunchPad's XDS110 UART pins. No flow
+// control: its DTR/RTS drive reset and the bootloader backdoor instead.
+uart2.$hardware = system.deviceData.board.components.XDS110UART;
+uart2.rxRingBufferSize = 512;
+// Writes return once copied here, so the main loop keeps up with the radio.
+uart2.txRingBufferSize = 4096;
+
+// All set here: selecting the LaunchPad board does not apply its CCFG
+// preset, and SysConfig's defaults disable the bootloader. Values as in
+// SMLIGHT's ZeroStack 1.0.2 image.
+var ccfg = scripting.addModule("/ti/devices/CCFG");
+// Works with or without a 32 kHz crystal; capture timing uses the HF one.
+ccfg.srcClkLF = "LF RCOSC";
+ccfg.xoscCapArray = true;
+ccfg.xoscCapArrayDelta = 0xD5;
+ccfg.enableBootloader = true;
+ccfg.enableBootloaderBackdoor = true;
+ccfg.dioBootloaderBackdoor = 15;
+ccfg.levelBootloaderBackdoor = "Active low";
+// VDDR boost, which the factory images also set (sets MODE_CONF.VDDR_EXT_LOAD
+// and MODE_CONF_1.ALT_DCDC_VMIN).
+ccfg.forceVddr = true;

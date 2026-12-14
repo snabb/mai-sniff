@@ -1,0 +1,13 @@
+[package]
+name = "simplelink-rt"
+description = "Runtime glue for SimpleLink chips: polled debug UART, fault and panic output"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/snabb/mai-ccsniff"
+publish = false
+
+[dependencies]
+simplelink-sys = { path = "../simplelink-sys" }
+cortex-m = { version = "0.7.10", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7.7"

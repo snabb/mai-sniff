@@ -12,6 +12,15 @@ env:
 
 jobs:
   firmware:
+    strategy:
+      matrix:
+        include:
+          - board: zbdongle-p
+            workspace: cc13x2-cc26x2
+            target: thumbv7em-none-eabihf
+          - board: slzb-07p10
+            workspace: cc13x4-cc26x4
+            target: thumbv8m.main-none-eabihf
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -19,20 +28,23 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/firmware-toolchain
       - name: Build
-        working-directory: firmware/targets/cc13x2-cc26x2
+        working-directory: firmware/targets/${{ matrix.workspace }}
         run: cargo build --release --locked
       - name: Package
+        env:
+          BOARD: ${{ matrix.board }}
+          TARGET: ${{ matrix.target }}
         run: |
-          name="mai-ccsniff-firmware-zbdongle-p-$GITHUB_REF_NAME"
+          name="mai-ccsniff-firmware-$BOARD-$GITHUB_REF_NAME"
           mkdir "$name"
-          elf=target/thumbv7em-none-eabihf/release/ccsniff-zbdongle-p
-          cp "$elf" "$name/ccsniff-zbdongle-p.elf"
-          arm-none-eabi-objcopy -O ihex "$elf" "$name/ccsniff-zbdongle-p.hex"
+          elf="target/$TARGET/release/ccsniff-$BOARD"
+          cp "$elf" "$name/ccsniff-$BOARD.elf"
+          arm-none-eabi-objcopy -O ihex "$elf" "$name/ccsniff-$BOARD.hex"
           cp README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$name/"
           tar -czf "$name.tar.gz" "$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: firmware
+          name: firmware-${{ matrix.board }}
           path: "*.tar.gz"
 
   host:

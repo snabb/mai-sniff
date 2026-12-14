@@ -2,9 +2,8 @@
 
 //! `scan`: IEEE 802.15.4 energy detect over channels 11 to 26.
 
-use std::path::Path;
-
 use anyhow::{Context, Result};
+use ccsniff_host::board::Dongle;
 use ccsniff_host::device::Device;
 use ccsniff_proto::{EnergyScan, Ieee802154Rx};
 use clap::Args;
@@ -28,9 +27,9 @@ const FLOOR_DBM: i8 = -100;
 /// Sweep all channels `args.sweeps` times and print, per channel, the
 /// strongest signal seen and the mean of each sweep's strongest: close to
 /// the maximum for a steady signal, well below it for bursts.
-pub fn run(port: &Path, args: &ScanArgs) -> Result<()> {
-    let (mut device, _hello) = Device::open(port)
-        .with_context(|| format!("talking to the firmware on {}", port.display()))?;
+pub fn run(dongle: &Dongle, args: &ScanArgs) -> Result<()> {
+    let (mut device, _hello) = Device::open(dongle)
+        .with_context(|| format!("talking to the firmware on {}", dongle.path.display()))?;
     let channels: Vec<u8> = Ieee802154Rx::CHANNELS.collect();
     let mut max = vec![None::<i8>; channels.len()];
     let mut sum = vec![0i64; channels.len()];

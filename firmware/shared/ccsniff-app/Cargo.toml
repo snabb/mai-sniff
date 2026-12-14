@@ -1,0 +1,15 @@
+[package]
+name = "ccsniff-app"
+description = "mai-ccsniff firmware application, shared by all boards"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/snabb/mai-ccsniff"
+publish = false
+
+[dependencies]
+ccsniff-ble = { path = "../../../crates/ccsniff-ble" }
+ccsniff-proto = { path = "../../../crates/ccsniff-proto" }
+simplelink-rf = { path = "../simplelink-rf" }
+simplelink-rt = { path = "../simplelink-rt" }
+simplelink-sys = { path = "../simplelink-sys" }

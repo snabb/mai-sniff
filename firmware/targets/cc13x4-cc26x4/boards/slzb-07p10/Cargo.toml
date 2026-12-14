@@ -1,0 +1,19 @@
+[package]
+name = "ccsniff-slzb-07p10"
+description = "mai-ccsniff firmware for the SMLIGHT SLZB-07p10"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+cc2674p10.workspace = true
+ccsniff-app.workspace = true
+simplelink-sys.workspace = true
+simplelink-rf.workspace = true
+simplelink-rt.workspace = true
+cortex-m-rt.workspace = true
+
+[build-dependencies]
+cc.workspace = true

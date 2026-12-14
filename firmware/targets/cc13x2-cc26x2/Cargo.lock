@@ -64,9 +64,15 @@ dependencies = [
 [[package]]
 name = "cc2652p"
 version = "0.1.0"
+
+[[package]]
+name = "ccsniff-app"
+version = "0.1.0"
 dependencies = [
- "cortex-m",
- "cortex-m-rt",
+ "ccsniff-ble",
+ "ccsniff-proto",
+ "simplelink-rf",
+ "simplelink-rt",
  "simplelink-sys",
 ]
 
@@ -88,11 +94,10 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "cc2652p",
- "ccsniff-ble",
- "ccsniff-proto",
- "cortex-m",
+ "ccsniff-app",
  "cortex-m-rt",
  "simplelink-rf",
+ "simplelink-rt",
  "simplelink-sys",
 ]
 
@@ -407,6 +412,15 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 name = "simplelink-rf"
 version = "0.1.0"
 dependencies = [
+ "simplelink-sys",
+]
+
+[[package]]
+name = "simplelink-rt"
+version = "0.1.0"
+dependencies = [
+ "cortex-m",
+ "cortex-m-rt",
  "simplelink-sys",
 ]
 

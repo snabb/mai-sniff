@@ -14,11 +14,11 @@
 use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use ccsniff_host::board::{self, Dongle};
 use ccsniff_host::device::Device;
-use ccsniff_host::dongle;
 use ccsniff_host::pcap::linktype;
 use ccsniff_proto::{BlePhy, BleRx, BleTarget, Ieee802154Rx};
 
@@ -37,7 +37,7 @@ enum Protocol {
 }
 
 /// The dongle and protocol an interface value names: the dongle's
-/// [`dongle::short_name`], the full path being too long for Wireshark's
+/// [`Dongle::short_name`], the full path being too long for Wireshark's
 /// interface list.
 fn interface(value: &str) -> Result<(&str, Protocol)> {
     if let Some(name) = value.strip_suffix(BLE_SUFFIX) {
@@ -49,11 +49,11 @@ fn interface(value: &str) -> Result<(&str, Protocol)> {
     }
 }
 
-/// The port of the attached dongle called `name`.
-fn port(name: &str) -> Result<PathBuf> {
-    dongle::find()
+/// The attached dongle called `name`.
+fn dongle(name: &str) -> Result<Dongle> {
+    board::find()
         .into_iter()
-        .find(|p| dongle::short_name(p).as_deref() == Some(name))
+        .find(|d| d.short_name().as_deref() == Some(name))
         .with_context(|| format!("no dongle {name} attached"))
 }
 
@@ -345,7 +345,7 @@ pub fn main(args: &[String]) -> Result<()> {
     if options.has("--extcap-interfaces") {
         println!("{}", version_line());
         // Wireshark shows each as "display: value".
-        for name in dongle::find().iter().filter_map(|p| dongle::short_name(p)) {
+        for name in board::find().iter().filter_map(Dongle::short_name) {
             println!("interface {{value={name}{BLE_SUFFIX}}}{{display=mai-ccsniff BLE}}");
             println!(
                 "interface {{value={name}{IEEE802154_SUFFIX}}}{{display=mai-ccsniff 802.15.4}}"
@@ -372,14 +372,14 @@ pub fn main(args: &[String]) -> Result<()> {
             .context("--capture needs --extcap-interface")?;
         let (name, protocol) = interface(value)?;
         let fifo = options.get("--fifo").context("--capture needs --fifo")?;
-        capture(&port(name)?, Path::new(fifo), options.target(protocol)?)?;
+        capture(&dongle(name)?, Path::new(fifo), options.target(protocol)?)?;
     } else {
         bail!("no extcap operation given");
     }
     Ok(())
 }
 
-fn capture(port: &Path, fifo: &Path, target: Target) -> Result<()> {
+fn capture(dongle: &Dongle, fifo: &Path, target: Target) -> Result<()> {
     let description = target.describe();
     let mut log = std::env::var_os("MAI_CCSNIFF_EXTCAP_LOG")
         .and_then(|path| std::fs::File::create(path).ok());
@@ -390,8 +390,8 @@ fn capture(port: &Path, fifo: &Path, target: Target) -> Result<()> {
     };
 
     let stop = capture::stop_signal()?;
-    let (mut device, hello) = Device::open(port)
-        .with_context(|| format!("talking to the firmware on {}", port.display()))?;
+    let (mut device, hello) = Device::open(dongle)
+        .with_context(|| format!("talking to the firmware on {}", dongle.path.display()))?;
     note(&format!(
         "firmware {} on {} ({}); {description}",
         hello.firmware_version, hello.board, hello.chip

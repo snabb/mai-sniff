@@ -2,10 +2,10 @@
 
 //! Host-side support for mai-ccsniff.
 
+pub mod board;
 pub mod bsl;
-pub mod cc26x2;
+pub mod chip;
 pub mod device;
-pub mod dongle;
 pub mod flash;
 pub mod image;
 pub mod pcap;

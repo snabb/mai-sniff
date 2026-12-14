@@ -11,8 +11,8 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use ccsniff_host::board::{self, Board, Dongle};
 use ccsniff_host::device::Device;
-use ccsniff_host::dongle;
 use ccsniff_host::flash::{DEFAULT_BAUD, Session, check};
 use ccsniff_host::image::FlashImage;
 use clap::{Parser, Subcommand};
@@ -20,10 +20,14 @@ use clap::{Parser, Subcommand};
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
-    /// Serial port of the dongle. Defaults to the only ZBDongle-P under
-    /// /dev/serial/by-id.
+    /// Serial port of the dongle. Defaults to the only supported dongle
+    /// under /dev/serial/by-id.
     #[arg(long, global = true)]
     port: Option<PathBuf>,
+
+    /// The dongle on --port, when its /dev/serial/by-id name does not tell.
+    #[arg(long, global = true, value_parser = parse_board)]
+    board: Option<&'static Board>,
 
     /// Line rate for the ROM bootloader (at most 1.6 Mbaud).
     #[arg(long, global = true, default_value_t = DEFAULT_BAUD)]
@@ -40,15 +44,18 @@ enum Command {
     /// Identify the chip through the ROM bootloader and show its boot
     /// configuration, then restart the firmware. Changes nothing.
     Chip,
-    /// Read the whole flash bank into a raw image file.
+    /// Read the whole flash into an image file.
+    ///
+    /// Intel HEX if the name ends in .hex, else raw. Raw holds only the main
+    /// bank, which on CC26x4 chips leaves out CCFG, so there it is refused.
     Backup {
         /// Output file.
         output: PathBuf,
     },
     /// Write an ELF, Intel HEX or raw image (from `backup`), then start it.
     ///
-    /// The whole bank is rewritten. Images whose CCFG would disable the
-    /// bootloader backdoor on DIO15 are refused.
+    /// The whole flash is rewritten. Images whose CCFG would disable the
+    /// board's bootloader backdoor are refused.
     Flash {
         /// Image file.
         image: PathBuf,
@@ -102,17 +109,45 @@ fn main() -> Result<()> {
         return extcap::main(&args);
     }
     let cli = Cli::parse();
-    let port = match cli.port {
-        Some(port) => port,
-        None => dongle::find_one()?,
+    let dongle = match (cli.port, cli.board) {
+        (None, None) => board::find_one()?,
+        (None, Some(board)) => {
+            let found: Vec<Dongle> = board::find()
+                .into_iter()
+                .filter(|d| std::ptr::eq(d.board, board))
+                .collect();
+            match <[Dongle; 1]>::try_from(found) {
+                Ok([dongle]) => dongle,
+                Err(_) => anyhow::bail!("give the {} dongle's --port", board.name),
+            }
+        }
+        (Some(path), board) => {
+            // The wrong board's DTR/RTS sequence can hold a dongle in reset.
+            let board = match (board::for_port(&path), board) {
+                (Some(known), Some(given)) if !std::ptr::eq(known, given) => anyhow::bail!(
+                    "{} is a {} dongle, not {}",
+                    path.display(),
+                    known.name,
+                    given.name
+                ),
+                (known, given) => known.or(given).with_context(|| {
+                    format!(
+                        "{} is not a known dongle's /dev/serial/by-id name; give --board",
+                        path.display()
+                    )
+                })?,
+            };
+            Dongle { path, board }
+        }
     };
+    let port = dongle.path.clone();
 
     match cli.command {
-        Command::Capture(CaptureCommand::Ble(args)) => capture::ble(&port, &args)?,
-        Command::Capture(CaptureCommand::Ieee802154(args)) => capture::ieee802154(&port, &args)?,
-        Command::Scan(args) => scan::run(&port, &args)?,
+        Command::Capture(CaptureCommand::Ble(args)) => capture::ble(&dongle, &args)?,
+        Command::Capture(CaptureCommand::Ieee802154(args)) => capture::ieee802154(&dongle, &args)?,
+        Command::Scan(args) => scan::run(&dongle, &args)?,
         Command::Info => {
-            let (device, hello) = Device::open(&port)
+            let (device, hello) = Device::open(&dongle)
                 .with_context(|| format!("talking to the firmware on {}", port.display()))?;
             println!(
                 "mai-ccsniff firmware {} on {} ({}), protocol {}",
@@ -124,11 +159,11 @@ fn main() -> Result<()> {
             }
         }
         Command::Chip => {
-            let mut session = open(&port, cli.bsl_baud)?;
+            let mut session = open(&dongle, cli.bsl_baud)?;
             println!("chip: {}", session.chip());
             let ccfg = session.read_ccfg()?;
             println!("CCFG: {ccfg}");
-            let problems = ccfg.problems(dongle::BACKDOOR);
+            let problems = ccfg.problems(dongle.board.backdoor);
             if problems.is_empty() {
                 println!("USB reflashing: available");
             } else {
@@ -140,20 +175,34 @@ fn main() -> Result<()> {
             session.run()?;
         }
         Command::Backup { output } => {
-            let mut session = open(&port, cli.bsl_baud)?;
-            let size = session.chip().flash_size;
-            let data = session.read(0, size, &mut progress("reading"))?;
+            let hex = output
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("hex"));
+            if !hex && dongle.board.family.separate_ccfg() {
+                anyhow::bail!(
+                    "a raw image would leave out this chip's CCFG; name the backup *.hex"
+                );
+            }
+            let mut session = open(&dongle, cli.bsl_baud)?;
+            let image = session.read_image(&mut progress("reading"))?;
             eprintln!();
+            let size = session.chip().flash_size;
+            let data = if hex {
+                image.to_hex().into_bytes()
+            } else {
+                image.bytes(0, size).to_vec()
+            };
             std::fs::write(&output, &data)
                 .with_context(|| format!("writing {}", output.display()))?;
             println!("{} bytes written to {}", data.len(), output.display());
             session.run()?;
         }
         Command::Flash { image } => {
-            let mut session = open(&port, cli.bsl_baud)?;
-            let checked = FlashImage::load(&image, session.chip().flash_size)
+            let mut session = open(&dongle, cli.bsl_baud)?;
+            let chip = *session.chip();
+            let checked = FlashImage::load(&image, chip.family, chip.flash_size)
                 .with_context(|| format!("loading {}", image.display()))
-                .and_then(|flash| Ok(check(&flash).map(|()| flash)?));
+                .and_then(|flash| Ok(check(&flash, dongle.board).map(|()| flash)?));
             let flash = match checked {
                 Ok(flash) => flash,
                 Err(e) => {
@@ -172,7 +221,7 @@ fn main() -> Result<()> {
             session.run()?;
         }
         Command::Peek { address, words } => {
-            let mut session = open(&port, cli.bsl_baud)?;
+            let mut session = open(&dongle, cli.bsl_baud)?;
             let bytes = session.read(address, words * 4, &mut |_, _| {})?;
             for (i, word) in bytes.as_chunks::<4>().0.iter().enumerate() {
                 let value = u32::from_le_bytes(*word);
@@ -185,7 +234,7 @@ fn main() -> Result<()> {
             value,
             stay,
         } => {
-            let mut session = open(&port, cli.bsl_baud)?;
+            let mut session = open(&dongle, cli.bsl_baud)?;
             session.write_u32(address, value)?;
             let back = session.read(address, 4, &mut |_, _| {})?;
             let back = u32::from_le_bytes(back.try_into().expect("4 bytes"));
@@ -195,20 +244,28 @@ fn main() -> Result<()> {
             }
         }
         Command::Reset => {
-            let mut port = dongle::open(&port, cli.bsl_baud)
+            let mut serial = dongle
+                .open(cli.bsl_baud)
                 .with_context(|| format!("opening {}", port.display()))?;
-            dongle::reset(&mut *port)?;
+            dongle.board.reset(&mut *serial)?;
         }
     }
     Ok(())
 }
 
-fn open(port: &std::path::Path, baud: u32) -> Result<Session> {
-    Session::open(port, baud).with_context(|| {
+fn open(dongle: &Dongle, baud: u32) -> Result<Session> {
+    Session::open(dongle, baud).with_context(|| {
         format!(
             "starting the ROM bootloader on {}; is the backdoor enabled in the flashed CCFG?",
-            port.display()
+            dongle.path.display()
         )
+    })
+}
+
+fn parse_board(name: &str) -> Result<&'static Board, String> {
+    board::by_name(name).ok_or_else(|| {
+        let names: Vec<&str> = board::BOARDS.iter().map(|b| b.name).collect();
+        format!("unknown board; one of {}", names.join(", "))
     })
 }
 
