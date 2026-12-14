@@ -1,5 +1,5 @@
 [package]
-name = "sniff-slzb-07p10"
+name = "mai-sniff-slzb-07p10"
 description = "mai-sniff firmware for the SMLIGHT SLZB-07p10"
 version.workspace = true
 edition.workspace = true

@@ -52,10 +52,10 @@ Flashing replaces whatever firmware the dongle runs now, such as a Zigbee
 coordinator or another sniffer. Save it first, so that it can be written back:
 
 ```sh
-mai-sniff backup old.hex                # the whole flash
-mai-sniff flash sniff-zbdongle-p.hex    # or sniff-slzb-07p10.hex
-mai-sniff info                          # the firmware answers
-mai-sniff flash old.hex                 # back to the old firmware
+mai-sniff backup old.hex                  # the whole flash
+mai-sniff flash mai-sniff-zbdongle-p.hex  # or mai-sniff-slzb-07p10.hex
+mai-sniff info                            # the firmware answers
+mai-sniff flash old.hex                   # back to the old firmware
 ```
 
 Flashing uses the chip's ROM bootloader, entered by toggling the USB serial
@@ -203,12 +203,12 @@ export SIMPLELINK_SDK_DIR=~/src/simplelink-lowpower-f2-sdk
 # ZBDongle-P
 rustup target add thumbv7em-none-eabihf
 (cd firmware/targets/cc13x2-cc26x2 && cargo build --release)
-mai-sniff flash target/thumbv7em-none-eabihf/release/sniff-zbdongle-p
+mai-sniff flash target/thumbv7em-none-eabihf/release/mai-sniff-zbdongle-p
 
 # SLZB-07p10
 rustup target add thumbv8m.main-none-eabihf
 (cd firmware/targets/cc13x4-cc26x4 && cargo build --release)
-mai-sniff flash target/thumbv8m.main-none-eabihf/release/sniff-slzb-07p10
+mai-sniff flash target/thumbv8m.main-none-eabihf/release/mai-sniff-slzb-07p10
 ```
 
 `flash` takes ELF, Intel HEX or an image from `backup`. Each board's

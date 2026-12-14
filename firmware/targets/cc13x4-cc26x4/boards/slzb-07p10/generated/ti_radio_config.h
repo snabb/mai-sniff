@@ -55,7 +55,7 @@ extern RF_TxPowerTable_Entry txPowerTable_2400_pa20[]; // 2400 MHz, 20 dBm
 //*********************************************************************************
 
 // Custom override offsets
-#define SNIFF_BLE_OVERRIDES_OFFSET 17
+#define MAI_SNIFF_BLE_OVERRIDES_OFFSET 17
 
 // PA table usage
 #define TX_POWER_TABLE_SIZE_bt5le1m_0 TXPOWERTABLE_2400_PA5_SIZE

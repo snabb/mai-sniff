@@ -1,5 +1,5 @@
 [package]
-name = "sniff-zbdongle-p"
+name = "mai-sniff-zbdongle-p"
 description = "mai-sniff firmware for the SONOFF ZBDongle-P"
 version.workspace = true
 edition.workspace = true

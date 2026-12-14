@@ -23,9 +23,9 @@ RF.globalEventMask = ["RF_GlobalEventRadioSetup", "RF_GlobalEventRadioPowerDown"
 var custom = scripting.addModule("/ti/devices/radioconfig/custom");
 custom.ble = ["bt5le1m"];
 custom.ieee = ["ieee154"];
-// Lifts the generic receiver's 37-byte length limit; see c/sniff_overrides.h.
-custom.radioConfigbt5le1m.codeExportConfig.appOverride = "sniff_overrides.h";
-custom.radioConfigbt5le1m.codeExportConfig.appOverrideMacro = "SNIFF_BLE_OVERRIDES";
+// Lifts the generic receiver's 37-byte length limit; see c/mai_sniff_overrides.h.
+custom.radioConfigbt5le1m.codeExportConfig.appOverride = "mai_sniff_overrides.h";
+custom.radioConfigbt5le1m.codeExportConfig.appOverrideMacro = "MAI_SNIFF_BLE_OVERRIDES";
 
 var rfDesign = scripting.addModule("/ti/devices/radioconfig/rfdesign");
 rfDesign.rfDesign = "LAUNCHXL-CC1352P-2";

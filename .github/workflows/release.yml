@@ -37,9 +37,9 @@ jobs:
         run: |
           name="mai-sniff-firmware-$BOARD-$GITHUB_REF_NAME"
           mkdir "$name"
-          elf="target/$TARGET/release/sniff-$BOARD"
-          cp "$elf" "$name/sniff-$BOARD.elf"
-          arm-none-eabi-objcopy -O ihex "$elf" "$name/sniff-$BOARD.hex"
+          elf="target/$TARGET/release/mai-sniff-$BOARD"
+          cp "$elf" "$name/mai-sniff-$BOARD.elf"
+          arm-none-eabi-objcopy -O ihex "$elf" "$name/mai-sniff-$BOARD.hex"
           cp README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$name/"
           tar -czf "$name.tar.gz" "$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
