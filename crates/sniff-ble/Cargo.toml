@@ -1,6 +1,6 @@
 [package]
-name = "ccsniff-ble"
-description = "Bluetooth LE Link Layer decoding for mai-ccsniff"
+name = "sniff-ble"
+description = "Bluetooth LE Link Layer decoding for mai-sniff"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

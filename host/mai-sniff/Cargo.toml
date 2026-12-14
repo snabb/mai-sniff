@@ -1,5 +1,5 @@
 [package]
-name = "mai-ccsniff"
+name = "mai-sniff"
 description = "BLE and IEEE 802.15.4 sniffer for TI CC26xx dongles"
 version.workspace = true
 edition.workspace = true
@@ -8,9 +8,9 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-ccsniff-ble.workspace = true
-ccsniff-host.workspace = true
-ccsniff-proto.workspace = true
+sniff-ble.workspace = true
+sniff-host.workspace = true
+sniff-proto.workspace = true
 ctrlc.workspace = true
 anyhow.workspace = true
 clap.workspace = true

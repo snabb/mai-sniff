@@ -1,4 +1,4 @@
-# mai-ccsniff
+# mai-sniff
 
 Bluetooth LE and IEEE 802.15.4 sniffer for TI CC26xx USB dongles, in Rust:
 firmware for the dongle and a host tool that captures to the terminal, a
@@ -43,19 +43,19 @@ Status: early. Supports the SONOFF ZBDongle-P and the SMLIGHT SLZB-07p10.
 
 ## Installing
 
-[Releases](https://github.com/snabb/mai-ccsniff/releases) have the host tool
+[Releases](https://github.com/snabb/mai-sniff/releases) have the host tool
 for Linux (x86_64 and aarch64, statically linked) and the firmware. Put
-`mai-ccsniff` on the `PATH`, for example in `~/.local/bin`. Opening the
+`mai-sniff` on the `PATH`, for example in `~/.local/bin`. Opening the
 dongle's serial port needs membership of its group, usually `dialout`.
 
 Flashing replaces whatever firmware the dongle runs now, such as a Zigbee
 coordinator or another sniffer. Save it first, so that it can be written back:
 
 ```sh
-mai-ccsniff backup old.hex                # the whole flash
-mai-ccsniff flash ccsniff-zbdongle-p.hex  # or ccsniff-slzb-07p10.hex
-mai-ccsniff info                          # the firmware answers
-mai-ccsniff flash old.hex                 # back to the old firmware
+mai-sniff backup old.hex                # the whole flash
+mai-sniff flash sniff-zbdongle-p.hex    # or sniff-slzb-07p10.hex
+mai-sniff info                          # the firmware answers
+mai-sniff flash old.hex                 # back to the old firmware
 ```
 
 Flashing uses the chip's ROM bootloader, entered by toggling the USB serial
@@ -71,24 +71,24 @@ recognisable by-id name. Opening the SLZB-07p10's port restarts its firmware.
 ## Usage
 
 ```sh
-mai-ccsniff capture ble                         # print packets, hopping 37/38/39
-mai-ccsniff capture ble --dwell 300             # 300 ms on each channel
-mai-ccsniff capture ble --channel 38            # stay on one channel
-mai-ccsniff capture ble --channel 37 --no-aux   # without following extended advertising
-mai-ccsniff capture ble --phy coded             # Coded primary advertising (S2 and S8)
-mai-ccsniff capture ble --target 00:00:5e:00:53:01   # follow one advertiser
-mai-ccsniff capture ble --irk <32 hex digits>   # one using private addresses
-mai-ccsniff capture ble --follow-connections    # follow connections to their end
-mai-ccsniff capture ble --follow-connections --ltk <32 hex digits>  # and decrypt them
-mai-ccsniff capture ble -w adv.pcapng           # and save the packets
-mai-ccsniff capture ble -w - | wireshark -k -i -
-mai-ccsniff capture 802154 --channel 15 -w wpan.pcapng
-mai-ccsniff scan                                # signal strength on 802.15.4 channels 11-26
-mai-ccsniff info                                # ask the firmware to identify itself
-mai-ccsniff chip                                # chip and boot configuration
+mai-sniff capture ble                         # print packets, hopping 37/38/39
+mai-sniff capture ble --dwell 300             # 300 ms on each channel
+mai-sniff capture ble --channel 38            # stay on one channel
+mai-sniff capture ble --channel 37 --no-aux   # without following extended advertising
+mai-sniff capture ble --phy coded             # Coded primary advertising (S2 and S8)
+mai-sniff capture ble --target 00:00:5e:00:53:01   # follow one advertiser
+mai-sniff capture ble --irk <32 hex digits>   # one using private addresses
+mai-sniff capture ble --follow-connections    # follow connections to their end
+mai-sniff capture ble --follow-connections --ltk <32 hex digits>  # and decrypt them
+mai-sniff capture ble -w adv.pcapng           # and save the packets
+mai-sniff capture ble -w - | wireshark -k -i -
+mai-sniff capture 802154 --channel 15 -w wpan.pcapng
+mai-sniff scan                                # signal strength on 802.15.4 channels 11-26
+mai-sniff info                                # ask the firmware to identify itself
+mai-sniff chip                                # chip and boot configuration
 ```
 
-`mai-ccsniff help <command>` describes each option.
+`mai-sniff help <command>` describes each option.
 
 Wireshark decrypts Zigbee and Thread traffic given the network key.
 
@@ -111,9 +111,9 @@ carries only what is wanted:
   `ADV_IND,SCAN_RSP,CONNECT_IND`; secondary channel ones are named `AUX_…`.
 
 ```sh
-mai-ccsniff capture ble --min-rssi -60          # only nearby devices
-mai-ccsniff capture ble --address 00:00:5e:00:53:01 --follow-connections  # one device's
-mai-ccsniff capture ble --types ADV_IND,CONNECT_IND
+mai-sniff capture ble --min-rssi -60          # only nearby devices
+mai-sniff capture ble --address 00:00:5e:00:53:01 --follow-connections  # one device's
+mai-sniff capture ble --types ADV_IND,CONNECT_IND
 ```
 
 With `--follow-connections`, only connections whose `CONNECT_IND` or
@@ -153,7 +153,7 @@ octets:
 ```sh
 key=$(sudo sed -n '/^\[IdentityResolvingKey\]/,/^Key=/s/^Key=//p' \
     /var/lib/bluetooth/<adapter>/<device>/info)
-mai-ccsniff capture ble --irk "$(echo "$key" | fold -w2 | tac | tr -d '\n')"
+mai-sniff capture ble --irk "$(echo "$key" | fold -w2 | tac | tr -d '\n')"
 ```
 
 Keys of devices paired with each other, rather than with the computer, have to
@@ -161,7 +161,7 @@ come from one of those devices.
 
 ## Wireshark
 
-`mai-ccsniff` is also a Wireshark extcap. Link it into the personal extcap
+`mai-sniff` is also a Wireshark extcap. Link it into the personal extcap
 directory and each dongle appears as two interfaces, BLE and 802.15.4, named
 after the board and the start of its USB serial number
 (`zbdongle-p-01234567-ble`, `zbdongle-p-01234567-802154`). The channel is in
@@ -169,10 +169,10 @@ their capture options and the filters are on a Filters tab.
 
 ```sh
 mkdir -p ~/.local/lib/wireshark/extcap
-ln -s ~/.local/bin/mai-ccsniff ~/.local/lib/wireshark/extcap/
+ln -s ~/.local/bin/mai-sniff ~/.local/lib/wireshark/extcap/
 ```
 
-Set `MAI_CCSNIFF_EXTCAP_LOG=/path/to/file` to collect diagnostics; Wireshark
+Set `MAI_SNIFF_EXTCAP_LOG=/path/to/file` to collect diagnostics; Wireshark
 treats anything on an extcap's stderr as an error.
 
 Where `tshark` is confined by AppArmor (Ubuntu), its profile must allow
@@ -181,7 +181,7 @@ to `/etc/apparmor.d/local/tshark`, then run
 `sudo apparmor_parser -r /etc/apparmor.d/tshark`:
 
 ```
-owner @{HOME}/.local/bin/mai-ccsniff mrix,
+owner @{HOME}/.local/bin/mai-sniff mrix,
 /dev/serial/by-id/ r,
 ```
 
@@ -190,7 +190,7 @@ owner @{HOME}/.local/bin/mai-ccsniff mrix,
 The host tool:
 
 ```sh
-cargo build --release -p mai-ccsniff    # target/release/mai-ccsniff
+cargo build --release -p mai-sniff    # target/release/mai-sniff
 ```
 
 The firmware needs the
@@ -203,12 +203,12 @@ export SIMPLELINK_SDK_DIR=~/src/simplelink-lowpower-f2-sdk
 # ZBDongle-P
 rustup target add thumbv7em-none-eabihf
 (cd firmware/targets/cc13x2-cc26x2 && cargo build --release)
-mai-ccsniff flash target/thumbv7em-none-eabihf/release/ccsniff-zbdongle-p
+mai-sniff flash target/thumbv7em-none-eabihf/release/sniff-zbdongle-p
 
 # SLZB-07p10
 rustup target add thumbv8m.main-none-eabihf
 (cd firmware/targets/cc13x4-cc26x4 && cargo build --release)
-mai-ccsniff flash target/thumbv8m.main-none-eabihf/release/ccsniff-slzb-07p10
+mai-sniff flash target/thumbv8m.main-none-eabihf/release/sniff-slzb-07p10
 ```
 
 `flash` takes ELF, Intel HEX or an image from `backup`. Each board's
@@ -223,7 +223,7 @@ and IEEE 802.15.4, and the radio and bootloader handling from TI's
 CC13x2/CC26x2 and CC13x4/CC26x4 Technical Reference Manuals (SWCU185, SWCU194)
 and SimpleLink SDK.
 
-mai-ccsniff is not affiliated with or endorsed by Texas Instruments, SONOFF
+mai-sniff is not affiliated with or endorsed by Texas Instruments, SONOFF
 (ITEAD) or SMLIGHT.
 
 ## License

@@ -14,7 +14,7 @@
 #include DeviceFamily_constructPath(rf_patches/rf_patch_cpe_ieee_802_15_4.h)
 
 // Custom overrides
-#include <ccsniff_overrides.h>
+#include <sniff_overrides.h>
 
 
 // *********************************************************************************
@@ -123,8 +123,8 @@ uint32_t pOverrides_bt5le1m_0Common[] =
     (uint32_t)0xC0040141,
     // Bluetooth 5: Adapt to synth fine code calibration interval
     (uint32_t)0x0007DD44,
-    // ccsniff_overrides.h
-    CCSNIFF_BLE_OVERRIDES(),
+    // sniff_overrides.h
+    SNIFF_BLE_OVERRIDES(),
     (uint32_t)0xFFFFFFFF
 };
 

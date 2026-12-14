@@ -13,7 +13,7 @@
 #include DeviceFamily_constructPath(rf_patches/rf_patch_cpe_multi_protocol.h)
 
 // Custom overrides
-#include <ccsniff_overrides.h>
+#include <sniff_overrides.h>
 
 
 // *********************************************************************************
@@ -124,8 +124,8 @@ uint32_t pOverrides_bt5le1m_0Common[] =
     HW_REG_OVERRIDE(0x6024,0x5B20),
     // Bluetooth 5: Compensate for 35 us pilot tone length
     (uint32_t)0x01640263,
-    // ccsniff_overrides.h
-    CCSNIFF_BLE_OVERRIDES(),
+    // sniff_overrides.h
+    SNIFF_BLE_OVERRIDES(),
     (uint32_t)0xFFFFFFFF
 };
 

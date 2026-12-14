@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! mai-ccsniff firmware for the SMLIGHT SLZB-07p10.
+//! mai-sniff firmware for the SMLIGHT SLZB-07p10.
 
 #![no_std]
 #![no_main]
 
-use ccsniff_app::Board;
 use simplelink_rf as rf;
 use simplelink_rt::DebugUart;
 use simplelink_sys as sys;
+use sniff_app::Board;
 
 unsafe extern "C" {
     // SysConfig-generated (ti_drivers_config.c, ti_radio_config.c).
@@ -30,7 +30,7 @@ fn main() -> ! {
         uart_pins: DebugUart {
             rx: 12,
             tx: 13,
-            baud: ccsniff_app::BAUD,
+            baud: sniff_app::BAUD,
         },
         ble: rf::Setup {
             mode: &raw mut RF_prop_bt5le1m_0,
@@ -42,5 +42,5 @@ fn main() -> ! {
         },
     };
     // SAFETY: once, at the entry point, with SysConfig's radio statics.
-    unsafe { ccsniff_app::run(&board) }
+    unsafe { sniff_app::run(&board) }
 }

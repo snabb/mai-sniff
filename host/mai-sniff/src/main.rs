@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! `mai-ccsniff`: flash and drive the sniffer dongle.
+//! `mai-sniff`: flash and drive the sniffer dongle.
 
 mod capture;
 mod extcap;
@@ -11,11 +11,11 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use ccsniff_host::board::{self, Board, Dongle};
-use ccsniff_host::device::Device;
-use ccsniff_host::flash::{DEFAULT_BAUD, Session, check};
-use ccsniff_host::image::FlashImage;
 use clap::{Parser, Subcommand};
+use sniff_host::board::{self, Board, Dongle};
+use sniff_host::device::Device;
+use sniff_host::flash::{DEFAULT_BAUD, Session, check};
+use sniff_host::image::FlashImage;
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -39,7 +39,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Ask the running mai-ccsniff firmware to identify itself.
+    /// Ask the running mai-sniff firmware to identify itself.
     Info,
     /// Identify the chip through the ROM bootloader and show its boot
     /// configuration, then restart the firmware. Changes nothing.
@@ -150,7 +150,7 @@ fn main() -> Result<()> {
             let (device, hello) = Device::open(&dongle)
                 .with_context(|| format!("talking to the firmware on {}", port.display()))?;
             println!(
-                "mai-ccsniff firmware {} on {} ({}), protocol {}",
+                "mai-sniff firmware {} on {} ({}), protocol {}",
                 hello.firmware_version, hello.board, hello.chip, hello.proto_version
             );
             let errors = device.link_errors();
@@ -314,19 +314,19 @@ fn parse_key(s: &str) -> Result<[u8; 16], String> {
 }
 
 /// An address as [`parse_address`], or an IRK as [`parse_key`].
-fn parse_identity(s: &str) -> Result<ccsniff_proto::BleTarget, String> {
+fn parse_identity(s: &str) -> Result<sniff_proto::BleTarget, String> {
     parse_address(s)
-        .map(ccsniff_proto::BleTarget::Address)
-        .or_else(|_| parse_key(s).map(ccsniff_proto::BleTarget::Irk))
+        .map(sniff_proto::BleTarget::Address)
+        .or_else(|_| parse_key(s).map(sniff_proto::BleTarget::Irk))
         .map_err(|_| {
             format!("{s} is neither an address like aa:bb:cc:dd:ee:ff nor a key of 32 hex digits")
         })
 }
 
 /// An advertising channel PDU type name, as `ADV_IND`.
-fn parse_adv_kind(s: &str) -> Result<ccsniff_ble::AdvKind, String> {
-    ccsniff_ble::AdvKind::from_name(s).ok_or_else(|| {
-        let names: Vec<_> = ccsniff_ble::AdvKind::ALL.iter().map(|k| k.name()).collect();
+fn parse_adv_kind(s: &str) -> Result<sniff_ble::AdvKind, String> {
+    sniff_ble::AdvKind::from_name(s).ok_or_else(|| {
+        let names: Vec<_> = sniff_ble::AdvKind::ALL.iter().map(|k| k.name()).collect();
         format!("{s} is not one of {}", names.join(", "))
     })
 }

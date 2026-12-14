@@ -1,6 +1,6 @@
 [package]
-name = "ccsniff-host"
-description = "Host-side support for mai-ccsniff: ROM bootloader flashing and the device link"
+name = "sniff-host"
+description = "Host-side support for mai-sniff: ROM bootloader flashing and the device link"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,8 +8,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-ccsniff-ble.workspace = true
-ccsniff-proto.workspace = true
+sniff-ble.workspace = true
+sniff-proto.workspace = true
 crc.workspace = true
 ihex.workspace = true
 object.workspace = true

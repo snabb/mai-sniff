@@ -1,6 +1,6 @@
 [package]
-name = "ccsniff-zbdongle-p"
-description = "mai-ccsniff firmware for the SONOFF ZBDongle-P"
+name = "sniff-zbdongle-p"
+description = "mai-sniff firmware for the SONOFF ZBDongle-P"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 cc2652p.workspace = true
-ccsniff-app.workspace = true
+sniff-app.workspace = true
 simplelink-sys.workspace = true
 simplelink-rf.workspace = true
 simplelink-rt.workspace = true

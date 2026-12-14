@@ -128,36 +128,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ccsniff-ble"
-version = "0.1.0"
-dependencies = [
- "aes",
- "ccm",
-]
-
-[[package]]
-name = "ccsniff-host"
-version = "0.1.0"
-dependencies = [
- "ccsniff-ble",
- "ccsniff-proto",
- "crc",
- "ihex",
- "object",
- "serialport",
- "thiserror",
-]
-
-[[package]]
-name = "ccsniff-proto"
-version = "0.1.0"
-dependencies = [
- "heapless",
- "postcard",
- "serde",
-]
-
-[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -432,15 +402,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "mai-ccsniff"
+name = "mai-sniff"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "ccsniff-ble",
- "ccsniff-host",
- "ccsniff-proto",
  "clap",
  "ctrlc",
+ "sniff-ble",
+ "sniff-host",
+ "sniff-proto",
 ]
 
 [[package]]
@@ -594,6 +564,36 @@ dependencies = [
  "scopeguard",
  "unescaper",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "sniff-ble"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "ccm",
+]
+
+[[package]]
+name = "sniff-host"
+version = "0.1.0"
+dependencies = [
+ "crc",
+ "ihex",
+ "object",
+ "serialport",
+ "sniff-ble",
+ "sniff-proto",
+ "thiserror",
+]
+
+[[package]]
+name = "sniff-proto"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "postcard",
+ "serde",
 ]
 
 [[package]]

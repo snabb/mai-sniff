@@ -9,7 +9,7 @@
 
 use std::io::{self, BufRead};
 
-use ccsniff_ble::{AdvPdu, Advertisers, ConnEvent, Connection, Phy, air_time_ns};
+use sniff_ble::{AdvPdu, Advertisers, ConnEvent, Connection, Phy, air_time_ns};
 
 /// As in the firmware: events queued ahead in the radio.
 const QUEUED: usize = 3;
@@ -112,13 +112,13 @@ fn main() {
 /// No LTK is set, so nothing is decrypted.
 struct NoKeys;
 
-impl ccsniff_ble::Aes128 for NoKeys {
+impl sniff_ble::Aes128 for NoKeys {
     fn encrypt(&mut self, _: &[u8; 16], _: &mut [u8; 16]) {
         unreachable!()
     }
 }
 
-impl ccsniff_ble::Ccm for NoKeys {
+impl sniff_ble::Ccm for NoKeys {
     fn decrypt(
         &mut self,
         _: &[u8; 16],

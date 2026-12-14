@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Host-side support for mai-ccsniff.
+//! Host-side support for mai-sniff.
 
 pub mod board;
 pub mod bsl;

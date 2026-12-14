@@ -122,7 +122,7 @@ def chosen_license(expression: str) -> str:
 
 
 def generate() -> str:
-    host = linked(ROOT, ["-p", "mai-ccsniff", *[a for t in HOST_TARGETS for a in ("--target", t)]])
+    host = linked(ROOT, ["-p", "mai-sniff", *[a for t in HOST_TARGETS for a in ("--target", t)]])
     firmware = set().union(*(linked(lock.parent, []) for lock in FIRMWARE))
     meta = packages(ROOT)
     for lock in FIRMWARE:

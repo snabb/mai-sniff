@@ -11,7 +11,7 @@ fn main() {
     build
         .includes(env::split_paths(&includes))
         .include("generated")
-        // ccsniff_overrides.h, named in the .syscfg.
+        // sniff_overrides.h, named in the .syscfg.
         .include("c")
         .define(&define, None)
         .flag("-std=gnu11")
@@ -36,7 +36,7 @@ fn main() {
     for path in sources.iter().chain(&[
         "generated/ti_drivers_config.h",
         "generated/ti_radio_config.h",
-        "c/ccsniff_overrides.h",
+        "c/sniff_overrides.h",
     ]) {
         println!("cargo:rerun-if-changed={path}");
     }

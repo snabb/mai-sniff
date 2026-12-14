@@ -4,12 +4,12 @@
 //! extcap directory:
 //!
 //! ```sh
-//! ln -s "$PWD/target/release/mai-ccsniff" ~/.local/lib/wireshark/extcap/
+//! ln -s "$PWD/target/release/mai-sniff" ~/.local/lib/wireshark/extcap/
 //! ```
 //!
 //! stdout carries the extcap protocol, then pcapng; Wireshark shows anything
 //! on stderr as a capture error, so diagnostics go to the file named by
-//! `MAI_CCSNIFF_EXTCAP_LOG` and only fatal errors reach stderr.
+//! `MAI_SNIFF_EXTCAP_LOG` and only fatal errors reach stderr.
 
 use std::collections::HashMap;
 use std::fs::OpenOptions;
@@ -17,10 +17,10 @@ use std::io::Write as _;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use ccsniff_host::board::{self, Dongle};
-use ccsniff_host::device::Device;
-use ccsniff_host::pcap::linktype;
-use ccsniff_proto::{BlePhy, BleRx, BleTarget, Ieee802154Rx};
+use sniff_host::board::{self, Dongle};
+use sniff_host::device::Device;
+use sniff_host::pcap::linktype;
+use sniff_proto::{BlePhy, BleRx, BleTarget, Ieee802154Rx};
 
 use crate::capture::{self, PcapSink, Target};
 
@@ -334,7 +334,7 @@ const MIN_RSSI_ARG: &str = "arg {number=NUMBER}{call=--min_rssi}{display=Minimum
 
 fn version_line() -> String {
     format!(
-        "extcap {{version={}}}{{display=mai-ccsniff BLE and 802.15.4 sniffer}}",
+        "extcap {{version={}}}{{display=mai-sniff BLE and 802.15.4 sniffer}}",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -346,10 +346,8 @@ pub fn main(args: &[String]) -> Result<()> {
         println!("{}", version_line());
         // Wireshark shows each as "display: value".
         for name in board::find().iter().filter_map(Dongle::short_name) {
-            println!("interface {{value={name}{BLE_SUFFIX}}}{{display=mai-ccsniff BLE}}");
-            println!(
-                "interface {{value={name}{IEEE802154_SUFFIX}}}{{display=mai-ccsniff 802.15.4}}"
-            );
+            println!("interface {{value={name}{BLE_SUFFIX}}}{{display=mai-sniff BLE}}");
+            println!("interface {{value={name}{IEEE802154_SUFFIX}}}{{display=mai-sniff 802.15.4}}");
         }
     } else if options.has("--extcap-version") {
         println!("{}", version_line());
@@ -381,8 +379,8 @@ pub fn main(args: &[String]) -> Result<()> {
 
 fn capture(dongle: &Dongle, fifo: &Path, target: Target) -> Result<()> {
     let description = target.describe();
-    let mut log = std::env::var_os("MAI_CCSNIFF_EXTCAP_LOG")
-        .and_then(|path| std::fs::File::create(path).ok());
+    let mut log =
+        std::env::var_os("MAI_SNIFF_EXTCAP_LOG").and_then(|path| std::fs::File::create(path).ok());
     let mut note = |text: &str| {
         if let Some(file) = log.as_mut() {
             let _ = writeln!(file, "{text}");
@@ -428,7 +426,7 @@ fn capture(dongle: &Dongle, fifo: &Path, target: Target) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ccsniff_ble::AdvKind;
+    use sniff_ble::AdvKind;
 
     fn fields(line: &str) -> HashMap<String, String> {
         line.split('{')

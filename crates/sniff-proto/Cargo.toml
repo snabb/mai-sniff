@@ -1,6 +1,6 @@
 [package]
-name = "ccsniff-proto"
-description = "Wire protocol between the mai-ccsniff firmware and the host"
+name = "sniff-proto"
+description = "Wire protocol between the mai-sniff firmware and the host"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

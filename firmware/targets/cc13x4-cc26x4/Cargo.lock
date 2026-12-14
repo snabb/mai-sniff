@@ -66,42 +66,6 @@ name = "cc2674p10"
 version = "0.1.0"
 
 [[package]]
-name = "ccsniff-app"
-version = "0.1.0"
-dependencies = [
- "ccsniff-ble",
- "ccsniff-proto",
- "simplelink-rf",
- "simplelink-rt",
- "simplelink-sys",
-]
-
-[[package]]
-name = "ccsniff-ble"
-version = "0.1.0"
-
-[[package]]
-name = "ccsniff-proto"
-version = "0.1.0"
-dependencies = [
- "postcard",
- "serde",
-]
-
-[[package]]
-name = "ccsniff-slzb-07p10"
-version = "0.1.0"
-dependencies = [
- "cc",
- "cc2674p10",
- "ccsniff-app",
- "cortex-m-rt",
- "simplelink-rf",
- "simplelink-rt",
- "simplelink-sys",
-]
-
-[[package]]
 name = "cexpr"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -430,6 +394,42 @@ version = "0.1.0"
 dependencies = [
  "bindgen",
  "cc",
+]
+
+[[package]]
+name = "sniff-app"
+version = "0.1.0"
+dependencies = [
+ "simplelink-rf",
+ "simplelink-rt",
+ "simplelink-sys",
+ "sniff-ble",
+ "sniff-proto",
+]
+
+[[package]]
+name = "sniff-ble"
+version = "0.1.0"
+
+[[package]]
+name = "sniff-proto"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "serde",
+]
+
+[[package]]
+name = "sniff-slzb-07p10"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "cc2674p10",
+ "cortex-m-rt",
+ "simplelink-rf",
+ "simplelink-rt",
+ "simplelink-sys",
+ "sniff-app",
 ]
 
 [[package]]

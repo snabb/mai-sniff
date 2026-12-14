@@ -101,7 +101,7 @@ pub struct BleRx {
     /// PDUs without one that share an ADI with such a PDU; none keeps all.
     pub addresses: [Option<BleTarget>; BleRx::MAX_ADDRESSES],
     /// Advertising channel PDU kinds to keep, bit n for the nth
-    /// `ccsniff_ble::AdvKind`.
+    /// `sniff_ble::AdvKind`.
     pub adv_kinds: u16,
 }
 

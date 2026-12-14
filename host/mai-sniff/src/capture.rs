@@ -12,18 +12,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use ccsniff_ble::{
+use clap::{Args, ValueEnum};
+use sniff_ble::{
     AdvFilter, AdvKind, AdvPdu, AdvPduType, AuxPduType, AuxPhy, AuxTypes, Control, DataPdu,
     Encryption,
 };
-use ccsniff_host::board::Dongle;
-use ccsniff_host::device::Device;
-use ccsniff_host::pcap::{self, linktype};
-use ccsniff_proto::{
+use sniff_host::board::Dongle;
+use sniff_host::device::Device;
+use sniff_host::pcap::{self, linktype};
+use sniff_proto::{
     BleCrypt, BleDirection, BlePacket, BlePhy, BleRx, BleRxPhy, BleTarget, DeviceMessage,
     Ieee802154Packet, Ieee802154Rx, Stats,
 };
-use clap::{Args, ValueEnum};
 
 use crate::wpan;
 use crate::{parse_address, parse_adv_kind, parse_identity, parse_key, parse_u32};
@@ -215,7 +215,7 @@ fn describe_filters(bad_crc: bool, min_rssi_dbm: i8, rx: Option<&BleRx>) -> Stri
         .iter()
         .flatten()
         .map(|a| match *a {
-            BleTarget::Address(bytes) => ccsniff_ble::Address {
+            BleTarget::Address(bytes) => sniff_ble::Address {
                 bytes,
                 random: false,
             }
@@ -255,7 +255,7 @@ impl Target {
                     match target {
                         BleTarget::Address(bytes) => format!(
                             "channels 37, 38 and 39 following advertiser {}",
-                            ccsniff_ble::Address {
+                            sniff_ble::Address {
                                 bytes,
                                 random: false
                             }
@@ -274,7 +274,7 @@ impl Target {
                     format!(
                         "channel {} ({} MHz)",
                         rx.channel,
-                        ccsniff_ble::frequency_mhz(rx.channel)
+                        sniff_ble::frequency_mhz(rx.channel)
                     )
                 },
                 rx.phy,
@@ -302,7 +302,7 @@ impl Target {
         }
     }
 
-    fn start(&self, device: &mut Device) -> Result<(), ccsniff_host::device::Error> {
+    fn start(&self, device: &mut Device) -> Result<(), sniff_host::device::Error> {
         match self {
             Target::Ble(rx) => device.start_ble(rx),
             Target::Ieee802154(rx) => device.start_ieee802154(rx),
@@ -492,7 +492,7 @@ impl<W: Write> PcapSink<W> {
             Target::Ieee802154(_) => (linktype::IEEE802_15_4_TAP, pcap::IEEE802154_SNAPLEN),
         };
         let mut writer = pcap::Writer::new(out)?;
-        let id = writer.interface(linktype, "mai-ccsniff", &target.describe(), snaplen)?;
+        let id = writer.interface(linktype, "mai-sniff", &target.describe(), snaplen)?;
         Ok(Self {
             writer,
             id,
@@ -519,10 +519,10 @@ fn aux_type(types: &mut AuxTypes, packet: &BlePacket<'_>) -> Option<AuxPduType> 
     let pdu = &packet.pdu_and_crc[..packet.pdu_and_crc.len().saturating_sub(3)];
     let adv = AdvPdu::parse(pdu)?;
     let (phy, s8) = match packet.phy {
-        BleRxPhy::Le1M => (ccsniff_ble::Phy::Le1M, false),
-        BleRxPhy::Le2M => (ccsniff_ble::Phy::Le2M, false),
-        BleRxPhy::LeCodedS8 => (ccsniff_ble::Phy::LeCoded, true),
-        BleRxPhy::LeCodedS2 => (ccsniff_ble::Phy::LeCoded, false),
+        BleRxPhy::Le1M => (sniff_ble::Phy::Le1M, false),
+        BleRxPhy::Le2M => (sniff_ble::Phy::Le2M, false),
+        BleRxPhy::LeCodedS8 => (sniff_ble::Phy::LeCoded, true),
+        BleRxPhy::LeCodedS2 => (sniff_ble::Phy::LeCoded, false),
     };
     types.on_packet(&adv, packet.channel, phy, s8, packet.timestamp_ns)
 }
@@ -609,7 +609,7 @@ fn data_line(out: &mut String, direction: BleDirection, pdu: &[u8], plain: bool)
     match (d.llid, d.control()) {
         (_, Some(control)) => {
             let opcode = d.payload[0];
-            let _ = write!(out, "  {}", ccsniff_ble::control_name(opcode));
+            let _ = write!(out, "  {}", sniff_ble::control_name(opcode));
             match control {
                 Control::ConnectionUpdate(u) => {
                     let _ = write!(

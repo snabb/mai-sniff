@@ -35,11 +35,11 @@ jobs:
           BOARD: ${{ matrix.board }}
           TARGET: ${{ matrix.target }}
         run: |
-          name="mai-ccsniff-firmware-$BOARD-$GITHUB_REF_NAME"
+          name="mai-sniff-firmware-$BOARD-$GITHUB_REF_NAME"
           mkdir "$name"
-          elf="target/$TARGET/release/ccsniff-$BOARD"
-          cp "$elf" "$name/ccsniff-$BOARD.elf"
-          arm-none-eabi-objcopy -O ihex "$elf" "$name/ccsniff-$BOARD.hex"
+          elf="target/$TARGET/release/sniff-$BOARD"
+          cp "$elf" "$name/sniff-$BOARD.elf"
+          arm-none-eabi-objcopy -O ihex "$elf" "$name/sniff-$BOARD.hex"
           cp README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$name/"
           tar -czf "$name.tar.gz" "$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -66,16 +66,16 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Tag matches the crate version
         run: |
-          version=$(cargo pkgid -p mai-ccsniff | sed 's/.*[#@]//')
+          version=$(cargo pkgid -p mai-sniff | sed 's/.*[#@]//')
           [ "$GITHUB_REF_NAME" = "v$version" ] ||
             { echo "::error::tag $GITHUB_REF_NAME, crate version $version"; exit 1; }
       # musl links statically, so the binary runs on any Linux of that architecture.
-      - run: cargo build --release --locked -p mai-ccsniff --target ${{ matrix.target }}
+      - run: cargo build --release --locked -p mai-sniff --target ${{ matrix.target }}
       - name: Package
         run: |
-          name="mai-ccsniff-$GITHUB_REF_NAME-${{ matrix.target }}"
+          name="mai-sniff-$GITHUB_REF_NAME-${{ matrix.target }}"
           mkdir "$name"
-          cp target/${{ matrix.target }}/release/mai-ccsniff "$name/"
+          cp target/${{ matrix.target }}/release/mai-sniff "$name/"
           cp README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$name/"
           tar -czf "$name.tar.gz" "$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

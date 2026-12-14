@@ -3,10 +3,10 @@
 //! `scan`: IEEE 802.15.4 energy detect over channels 11 to 26.
 
 use anyhow::{Context, Result};
-use ccsniff_host::board::Dongle;
-use ccsniff_host::device::Device;
-use ccsniff_proto::{EnergyScan, Ieee802154Rx};
 use clap::Args;
+use sniff_host::board::Dongle;
+use sniff_host::device::Device;
+use sniff_proto::{EnergyScan, Ieee802154Rx};
 
 use crate::capture::ieee802154_frequency_mhz;
 

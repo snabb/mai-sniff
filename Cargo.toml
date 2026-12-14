@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ccsniff-ble", "crates/ccsniff-proto", "host/ccsniff-host", "host/mai-ccsniff"]
+members = ["crates/sniff-ble", "crates/sniff-proto", "host/sniff-host", "host/mai-sniff"]
 # Firmware builds for thumbv7em/thumbv8m in workspaces of its own.
 exclude = ["firmware"]
 
@@ -8,13 +8,13 @@ exclude = ["firmware"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/snabb/mai-ccsniff"
+repository = "https://github.com/snabb/mai-sniff"
 publish = false
 
 [workspace.dependencies]
-ccsniff-ble = { path = "crates/ccsniff-ble" }
-ccsniff-host = { path = "host/ccsniff-host" }
-ccsniff-proto = { path = "crates/ccsniff-proto" }
+sniff-ble = { path = "crates/sniff-ble" }
+sniff-host = { path = "host/sniff-host" }
+sniff-proto = { path = "crates/sniff-proto" }
 anyhow = "1.0"
 clap = { version = "4.6", features = ["derive"] }
 crc = "3.4"

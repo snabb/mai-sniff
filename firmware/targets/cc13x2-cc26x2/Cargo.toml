@@ -6,7 +6,7 @@ members = ["chips/cc2652p", "boards/zbdongle-p"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/snabb/mai-ccsniff"
+repository = "https://github.com/snabb/mai-sniff"
 publish = false
 
 [workspace.dependencies]
@@ -14,7 +14,7 @@ cc2652p = { path = "chips/cc2652p" }
 simplelink-sys = { path = "../../shared/simplelink-sys", features = ["cc13x2_cc26x2"] }
 simplelink-rf = { path = "../../shared/simplelink-rf" }
 simplelink-rt = { path = "../../shared/simplelink-rt" }
-ccsniff-app = { path = "../../shared/ccsniff-app" }
+sniff-app = { path = "../../shared/sniff-app" }
 cortex-m-rt = "0.7.7"
 cc = "1.13"
 

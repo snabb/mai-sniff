@@ -17,9 +17,9 @@ RF.globalEventMask = ["RF_GlobalEventInit", "RF_GlobalEventRadioSetup", "RF_Glob
 var custom = scripting.addModule("/ti/devices/radioconfig/custom");
 custom.ble = ["bt5le1m"];
 custom.ieee = ["ieee154"];
-// Lifts the generic receiver's 37-byte length limit; see c/ccsniff_overrides.h.
-custom.radioConfigbt5le1m.codeExportConfig.appOverride = "ccsniff_overrides.h";
-custom.radioConfigbt5le1m.codeExportConfig.appOverrideMacro = "CCSNIFF_BLE_OVERRIDES";
+// Lifts the generic receiver's 37-byte length limit; see c/sniff_overrides.h.
+custom.radioConfigbt5le1m.codeExportConfig.appOverride = "sniff_overrides.h";
+custom.radioConfigbt5le1m.codeExportConfig.appOverrideMacro = "SNIFF_BLE_OVERRIDES";
 
 var UART2 = scripting.addModule("/ti/drivers/UART2");
 var uart2 = UART2.addInstance();

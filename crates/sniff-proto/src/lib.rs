@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Messages between the mai-ccsniff firmware and the host.
+//! Messages between the mai-sniff firmware and the host.
 //!
 //! One crate compiled into both sides, so the encoder and the decoder cannot
 //! drift. Everything here is `no_std` and allocation-free.

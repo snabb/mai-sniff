@@ -4,7 +4,7 @@ description = "Runtime glue for SimpleLink chips: polled debug UART, fault and p
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/snabb/mai-ccsniff"
+repository = "https://github.com/snabb/mai-sniff"
 publish = false
 
 [dependencies]

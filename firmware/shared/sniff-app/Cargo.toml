@@ -1,0 +1,15 @@
+[package]
+name = "sniff-app"
+description = "mai-sniff firmware application, shared by all boards"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/snabb/mai-sniff"
+publish = false
+
+[dependencies]
+sniff-ble = { path = "../../../crates/sniff-ble" }
+sniff-proto = { path = "../../../crates/sniff-proto" }
+simplelink-rf = { path = "../simplelink-rf" }
+simplelink-rt = { path = "../simplelink-rt" }
+simplelink-sys = { path = "../simplelink-sys" }

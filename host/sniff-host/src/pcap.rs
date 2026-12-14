@@ -8,8 +8,8 @@
 
 use std::io::{self, Write};
 
-use ccsniff_ble::AuxPduType;
-use ccsniff_proto::{BleCrypt, BleDirection, BlePacket, BleRx, BleRxPhy, Ieee802154Packet};
+use sniff_ble::AuxPduType;
+use sniff_proto::{BleCrypt, BleDirection, BlePacket, BleRx, BleRxPhy, Ieee802154Packet};
 
 /// Link-layer type numbers (tcpdump registry).
 pub mod linktype {
@@ -168,7 +168,7 @@ pub fn btle_rf(packet: &BlePacket<'_>, aux: Option<AuxPduType>) -> Vec<u8> {
     } << flags::PDU_TYPE_SHIFT;
 
     let mut out = Vec::with_capacity(BLE_SNAPLEN as usize);
-    out.push(ccsniff_ble::rf_channel(packet.channel));
+    out.push(sniff_ble::rf_channel(packet.channel));
     out.push(packet.rssi_dbm as u8);
     out.push(0); // noise power, flagged invalid
     out.push(0); // access address offenses, flagged invalid

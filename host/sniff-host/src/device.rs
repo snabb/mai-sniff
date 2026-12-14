@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Talking to the running mai-ccsniff firmware.
+//! Talking to the running mai-sniff firmware.
 
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
-use ccsniff_proto::framing::{self, Framed};
-use ccsniff_proto::{
+use serialport::SerialPort;
+use sniff_proto::framing::{self, Framed};
+use sniff_proto::{
     BleRx, DeviceMessage, EnergyScan, HostMessage, Ieee802154Rx, MAX_MESSAGE_LEN, PROTO_VERSION,
 };
-use serialport::SerialPort;
 
 use crate::board::Dongle;
 
@@ -39,7 +39,7 @@ pub enum Error {
     #[error("serial I/O: {0}")]
     Io(#[from] std::io::Error),
     /// The firmware did not answer.
-    #[error("no answer from the firmware; is mai-ccsniff firmware flashed?")]
+    #[error("no answer from the firmware; is mai-sniff firmware flashed?")]
     NoAnswer,
     /// The firmware speaks another protocol version.
     #[error("the firmware speaks protocol version {got}, this tool speaks {PROTO_VERSION}")]
@@ -165,7 +165,7 @@ impl Device {
             let Some(payload) = self.next_payload(remaining)? else {
                 return Ok(None);
             };
-            match ccsniff_proto::decode::<DeviceMessage>(&payload) {
+            match sniff_proto::decode::<DeviceMessage>(&payload) {
                 Ok(message) => return Ok(Some(f(message))),
                 Err(_) => self.errors.bad_frames += 1,
             }
@@ -236,7 +236,7 @@ impl Device {
 
     fn send(&mut self, message: &HostMessage) -> Result<(), Error> {
         let mut payload = [0u8; MAX_MESSAGE_LEN];
-        let payload = ccsniff_proto::encode(message, &mut payload).expect("host messages fit");
+        let payload = sniff_proto::encode(message, &mut payload).expect("host messages fit");
         let mut frame = [0u8; MAX_MESSAGE_LEN + framing::OVERHEAD];
         let len = framing::frame(payload, &mut frame).expect("host messages fit");
         self.port.write_all(&frame[..len])?;

@@ -6,7 +6,7 @@ members = ["chips/cc2674p10", "boards/slzb-07p10"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/snabb/mai-ccsniff"
+repository = "https://github.com/snabb/mai-sniff"
 publish = false
 
 [workspace.dependencies]
@@ -14,7 +14,7 @@ cc2674p10 = { path = "chips/cc2674p10" }
 simplelink-sys = { path = "../../shared/simplelink-sys", features = ["cc13x4_cc26x4"] }
 simplelink-rf = { path = "../../shared/simplelink-rf" }
 simplelink-rt = { path = "../../shared/simplelink-rt" }
-ccsniff-app = { path = "../../shared/ccsniff-app" }
+sniff-app = { path = "../../shared/sniff-app" }
 cortex-m-rt = "0.7.7"
 cc = "1.13"
 

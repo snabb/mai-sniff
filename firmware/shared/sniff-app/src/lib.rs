@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! The mai-ccsniff firmware application. Board crates describe their
+//! The mai-sniff firmware application. Board crates describe their
 //! hardware in a [`Board`] and hand over to [`run`].
 
 #![no_std]
 
 use core::ffi::c_void;
 
-use ccsniff_ble::{
+use simplelink_rf as rf;
+use simplelink_sys as sys;
+use sniff_ble::{
     Address, AdvFilter, AdvPacket, AdvPdu, AdvPduType, Advertisers, AuxPhy, Connection, Crypt,
     Decision, Direction, Identity, IdentityMatch, Phy,
 };
-use ccsniff_proto::framing::{self, Framed};
-use ccsniff_proto::{
+use sniff_proto::framing::{self, Framed};
+use sniff_proto::{
     BleCrypt, BleDirection, BlePacket, BlePhy, BleRx, BleRxPhy, BleTarget, DeviceMessage, Energy,
     EnergyScan, Hello, HostMessage, Ieee802154Packet, Ieee802154Rx, MAX_MESSAGE_LEN, PROTO_VERSION,
     Stats,
 };
-use simplelink_rf as rf;
-use simplelink_sys as sys;
 
 /// Within both the CP2102N's and the older CP2102's range.
 pub const BAUD: u32 = 921_600;
@@ -111,7 +111,7 @@ impl Uart {
 /// Frame `message` into `frame`, returning its length.
 fn encode(message: &DeviceMessage, frame: &mut Frame) -> usize {
     let mut payload = [0u8; MAX_MESSAGE_LEN];
-    let payload = ccsniff_proto::encode(message, &mut payload).expect("message fits");
+    let payload = sniff_proto::encode(message, &mut payload).expect("message fits");
     framing::frame(payload, frame).expect("frame fits")
 }
 
@@ -130,7 +130,7 @@ fn next_message(buf: &[u8]) -> Option<(Option<HostMessage>, usize)> {
             len,
             consumed,
         } => Some((
-            ccsniff_proto::decode(&buf[offset..offset + len]).ok(),
+            sniff_proto::decode(&buf[offset..offset + len]).ok(),
             consumed,
         )),
         Framed::Corrupt { discard } => Some((None, discard)),
@@ -205,7 +205,7 @@ impl Seen {
 /// AES on the crypto engine; the main loop is its only user.
 struct CryptoEngine;
 
-impl ccsniff_ble::Aes128 for CryptoEngine {
+impl sniff_ble::Aes128 for CryptoEngine {
     fn encrypt(&mut self, key: &[u8; 16], block: &mut [u8; 16]) {
         // SAFETY: the pointers are valid for 16 bytes; one caller context.
         let status = unsafe { sys::simplelink_aes128_encrypt(key.as_ptr(), block.as_mut_ptr()) };
@@ -213,7 +213,7 @@ impl ccsniff_ble::Aes128 for CryptoEngine {
     }
 }
 
-impl ccsniff_ble::Ccm for CryptoEngine {
+impl sniff_ble::Ccm for CryptoEngine {
     fn decrypt(
         &mut self,
         key: &[u8; 16],
@@ -426,7 +426,7 @@ fn air(p: &rf::BlePacket, pdu: &[u8]) -> (Phy, u64) {
     };
     (
         phy,
-        p.timestamp_ns + ccsniff_ble::air_time_ns(phy, s8, pdu.len()),
+        p.timestamp_ns + sniff_ble::air_time_ns(phy, s8, pdu.len()),
     )
 }
 
@@ -556,7 +556,7 @@ impl Capture {
         self.connection = Some(connection);
         // The connection's first packet comes milliseconds later.
         self.advertising_until_ns = if aux {
-            end_ns + T_IFS_NS + ccsniff_ble::air_time_ns(phy, true, AUX_CONNECT_RSP_LEN)
+            end_ns + T_IFS_NS + sniff_ble::air_time_ns(phy, true, AUX_CONNECT_RSP_LEN)
         } else {
             0
         };
@@ -761,9 +761,9 @@ fn aux_window(p: &rf::BlePacket, replies: bool) -> Option<rf::BleWindow> {
             _ => Phy::LeCoded,
         };
         // Its length is not known yet: allow for the longest.
-        ccsniff_ble::air_time_ns(phy, true, 2 + 255)
+        sniff_ble::air_time_ns(phy, true, 2 + 255)
             + 2 * T_IFS_NS
-            + ccsniff_ble::air_time_ns(phy, true, AUX_CONNECT_REQ_LEN)
+            + sniff_ble::air_time_ns(phy, true, AUX_CONNECT_REQ_LEN)
     } else {
         0
     };
@@ -856,7 +856,7 @@ pub unsafe fn run(board: &Board) -> ! {
     simplelink_rt::debug_release();
     let mut uart = Uart::open(board.uart);
     // Plain text first, readable on a terminal while bringing a board up.
-    uart.write(b"\r\nmai-ccsniff ");
+    uart.write(b"\r\nmai-sniff ");
     uart.write(board.firmware_version.as_bytes());
     uart.write(b" on ");
     uart.write(board.name.as_bytes());
