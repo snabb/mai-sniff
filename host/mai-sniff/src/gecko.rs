@@ -108,7 +108,11 @@ impl<P: Read + Write> Bootloader<P> {
         };
         // Anything but a menu digit prints the menu.
         bootloader.port.write_all(b"\r")?;
-        let menu = bootloader.read_until(PROMPT, Duration::from_secs(2), "menu")?;
+        // The menu printed at reset may come first, its start garbled when the
+        // port was last used at another rate: wait for one with the banner.
+        let complete =
+            |text: &[u8]| find(text, BANNER).is_some_and(|at| find(&text[at..], PROMPT).is_some());
+        let menu = bootloader.read_text(complete, Duration::from_secs(2), "menu")?;
         bootloader.version = find(&menu, BANNER)
             .map(|at| {
                 menu[at + BANNER.len()..]
@@ -206,6 +210,16 @@ impl<P: Read + Write> Bootloader<P> {
         timeout: Duration,
         what: &'static str,
     ) -> Result<Vec<u8>, Error> {
+        self.read_text(|text| find(text, end).is_some(), timeout, what)
+    }
+
+    /// Read until what has arrived is `complete`, returning it.
+    fn read_text(
+        &mut self,
+        complete: impl Fn(&[u8]) -> bool,
+        timeout: Duration,
+        what: &'static str,
+    ) -> Result<Vec<u8>, Error> {
         let deadline = Instant::now() + timeout;
         let mut text = Vec::new();
         let mut buf = [0; 256];
@@ -213,7 +227,7 @@ impl<P: Read + Write> Bootloader<P> {
             match self.port.read(&mut buf) {
                 Ok(n) => {
                     text.extend_from_slice(&buf[..n]);
-                    if find(&text, end).is_some() {
+                    if complete(&text) {
                         return Ok(text);
                     }
                 }
@@ -280,7 +294,8 @@ mod tests {
             if self.input.is_empty() {
                 return Err(std::io::ErrorKind::TimedOut.into());
             }
-            let n = buf.len().min(self.input.len());
+            // In pieces, as a serial port delivers.
+            let n = buf.len().min(self.input.len()).min(16);
             for b in &mut buf[..n] {
                 *b = self.input.pop_front().unwrap();
             }
@@ -346,6 +361,15 @@ mod tests {
     #[test]
     fn menu_gives_the_version() {
         let bootloader = Bootloader::new(Fake::new()).unwrap();
+        assert_eq!(bootloader.version(), "2.04.02");
+    }
+
+    #[test]
+    fn a_garbled_first_menu_is_skipped() {
+        let mut fake = Fake::new();
+        fake.input
+            .extend(b"\0\x80\0\tj\n1. upload gbl\r\n2. run\r\n3. ebl info\r\nBL > \0");
+        let bootloader = Bootloader::new(fake).unwrap();
         assert_eq!(bootloader.version(), "2.04.02");
     }
 
