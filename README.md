@@ -1,10 +1,12 @@
 # mai-sniff
 
-Bluetooth LE and IEEE 802.15.4 sniffer for TI CC26xx USB dongles, in Rust:
+Bluetooth LE and IEEE 802.15.4 sniffer for TI CC26xx and Silicon Labs
+EFR32MG24 USB dongles and boards, in Rust:
 firmware for the dongle and a host tool that captures to the terminal, a
 pcapng file or Wireshark.
 
-Status: early. Supports the SONOFF ZBDongle-P and the SMLIGHT SLZB-07p10.
+Status: early. Supports the SONOFF ZBDongle-P, the SMLIGHT SLZB-07p10, the
+SMLIGHT SLZB-07Mg24 and the Seeed Studio XIAO MG24.
 
 ## Features
 
@@ -19,8 +21,10 @@ Status: early. Supports the SONOFF ZBDongle-P and the SMLIGHT SLZB-07p10.
 - IEEE 802.15.4 (Zigbee, Thread) on one channel, without acknowledging
   anything, and an energy scan of channels 11 to 26.
 - Filtering on the dongle by CRC, signal strength, address and PDU type.
-- Flashing and backup over USB through the chip's ROM bootloader, without a
-  debug probe.
+- Flashing over USB without a debug probe: through the chip's ROM
+  bootloader on TI boards, which can also back up the flash, and through the
+  Gecko Bootloader on the SLZB-07Mg24. The XIAO MG24 is flashed with
+  probe-rs through its onboard debug probe.
 
 ## Limitations
 
@@ -40,6 +44,8 @@ Status: early. Supports the SONOFF ZBDongle-P and the SMLIGHT SLZB-07p10.
 |---|---|---|
 | SONOFF ZBDongle-P | CC2652P | supported |
 | SMLIGHT SLZB-07p10 | CC2674P10 | supported |
+| SMLIGHT SLZB-07Mg24 | EFR32MG24A020F1024IM48 | supported |
+| Seeed Studio XIAO MG24, XIAO MG24 Sense | EFR32MG24B220F1536IM48 | supported |
 
 ## Installing
 
@@ -49,7 +55,11 @@ for Linux (x86_64 and aarch64, statically linked) and the firmware. Put
 dongle's serial port needs membership of its group, usually `dialout`.
 
 Flashing replaces whatever firmware the dongle runs now, such as a Zigbee
-coordinator or another sniffer. Save it first, so that it can be written back:
+coordinator or another sniffer.
+
+### TI boards
+
+Save the old firmware first, so that it can be written back:
 
 ```sh
 mai-sniff backup old.hex                  # the whole flash
@@ -63,10 +73,65 @@ bridge's DTR and RTS lines. `flash` refuses an image whose CCFG would disable
 the bootloader backdoor (DIO15, active low on both dongles), since that
 would leave the dongle reachable only through cJTAG.
 
+### SMLIGHT SLZB-07Mg24
+
+```sh
+mai-sniff flash mai-sniff-slzb-07mg24.gbl   # .hex and .elf work too
+mai-sniff info                              # the firmware answers
+```
+
+Flashing goes through the Gecko Bootloader that SMLIGHT installed, entered by
+driving the USB serial bridge's GPIO lines wired to the chip's reset and
+bootloader pins. The bootloader is kept, and `flash` refuses images that
+would overwrite it, so a failed flash can always be repeated. It cannot read
+the flash, so there is no `backup`: to go back, flash one of SMLIGHT's
+firmware images (GBL files) with `mai-sniff flash` or with SMLIGHT's
+[web flasher](https://smlight.tech/flasher/).
+
+Driving the GPIO lines needs access to the bridge's `/dev/gpiochip*`, which
+many systems give only to root. A udev rule can give it to the `dialout`
+group, in `/etc/udev/rules.d/70-mai-sniff.rules`, followed by
+`sudo udevadm control --reload && sudo udevadm trigger`:
+
+```
+SUBSYSTEM=="gpio", ATTRS{idVendor}=="10c4", ATTRS{product}=="SMLIGHT SLZB-07Mg24", GROUP="dialout", MODE="0660"
+```
+
+### Seeed Studio XIAO MG24
+
+The XIAO MG24 has no serial bootloader. Its onboard SAMD11 is both the USB
+serial port and a CMSIS-DAP debug probe, through which
+[probe-rs](https://probe.rs) flashes it:
+
+```sh
+probe-rs download --chip EFR32MG24B220F1536IM48 --probe 2886:0062:<serial> mai-sniff-xiao-mg24.elf
+probe-rs reset --chip EFR32MG24B220F1536IM48 --probe 2886:0062:<serial>
+mai-sniff info                              # the firmware answers
+```
+
+`mai-sniff flash` prints these commands with the board's USB serial number
+filled in, and `mai-sniff backup` the `probe-rs read` command that saves the
+whole flash first. `--probe` keeps probe-rs away from any other debug probe
+attached. probe-rs erases only the flash pages it writes, so the Gecko
+Bootloader of Silicon Labs' Arduino core stays, and uploading an Arduino
+sketch replaces mai-sniff again. probe-rs's udev rules give non-root users
+access to the probe.
+
+The board has a switch between two antennas. `--antenna onboard`, the
+default, is its ceramic antenna, and `--antenna external` the U.FL socket,
+which needs an antenna attached:
+
+```sh
+mai-sniff capture ble --antenna external
+```
+
+### Choosing the dongle
+
 The dongle is found under `/dev/serial/by-id`. When several are attached,
-pass `--board` (`zbdongle-p` or `slzb-07p10`) to pick the only one of that
-kind, or `--port`; give `--board` with `--port` if the port has no
-recognisable by-id name. Opening the SLZB-07p10's port restarts its firmware.
+pass `--board` (`zbdongle-p`, `slzb-07p10`, `slzb-07mg24` or `xiao-mg24`) to
+pick the only one of that kind, or `--port`; give `--board` with `--port` if the port
+has no recognisable by-id name. Opening the SLZB-07p10's port restarts its
+firmware.
 
 ## Usage
 
@@ -88,7 +153,10 @@ mai-sniff info                                # ask the firmware to identify its
 mai-sniff chip                                # chip and boot configuration
 ```
 
-`mai-sniff help <command>` describes each option.
+`mai-sniff help <command>` describes each option. `capture` and `scan` also
+take `--antenna onboard` or `--antenna external` on boards with an antenna
+switch, so far the XIAO MG24; other boards refuse it. The choice holds for
+that one command.
 
 Wireshark decrypts Zigbee and Thread traffic given the network key.
 
@@ -164,8 +232,9 @@ come from one of those devices.
 `mai-sniff` is also a Wireshark extcap. Link it into the personal extcap
 directory and each dongle appears as two interfaces, BLE and 802.15.4, named
 after the board and the start of its USB serial number
-(`zbdongle-p-01234567-ble`, `zbdongle-p-01234567-802154`). The channel is in
-their capture options and the filters are on a Filters tab.
+(`zbdongle-p-01234567-ble`, `zbdongle-p-01234567-802154`). The channel, and
+the antenna on boards with an antenna switch, are in their capture options
+and the filters are on a Filters tab.
 
 ```sh
 mkdir -p ~/.local/lib/wireshark/extcap
@@ -216,23 +285,46 @@ SysConfig output is committed in its `boards/<board>/generated/` directory;
 regenerate it with `tools/gen-board-config.sh` after editing the board's
 `.syscfg` file.
 
+The Silicon Labs firmware needs Silicon Labs' Simplicity SDK 2026.6.2
+instead, which Silicon Labs distributes through its `slt` tool:
+
+```sh
+slt install simplicity-sdk/2026.6.2
+export SIMPLICITY_SDK_DIR=$(slt where simplicity-sdk)
+(cd firmware/targets/efr32xg24 && cargo build --release)
+mai-sniff flash target/thumbv8m.main-none-eabihf/release/mai-sniff-slzb-07mg24
+mai-sniff gbl target/thumbv8m.main-none-eabihf/release/mai-sniff-slzb-07mg24 mai-sniff-slzb-07mg24.gbl
+```
+
+This builds the SLZB-07Mg24 and XIAO MG24 firmware; `-p mai-sniff-<board>`
+builds one. Each board's build script compiles the SDK for its part, against
+the slc-generated configuration headers committed in its
+`boards/<board>/config/` directory.
+
+`tools/ble-rig/` holds scripts for on-air tests of connection following and
+LTK decryption, using two BlueZ adapters as the devices under observation.
+
 ## Sources
 
 The protocol handling is written from the Bluetooth Core Specification 6.3
 and IEEE 802.15.4, and the radio and bootloader handling from TI's
 CC13x2/CC26x2 and CC13x4/CC26x4 Technical Reference Manuals (SWCU185, SWCU194)
-and SimpleLink SDK.
+and SimpleLink SDK, and from Silicon Labs' EFR32xG24 Reference Manual, Gecko
+Bootloader user guide (UG489) and Simplicity SDK, and Seeed Studio's XIAO
+MG24 schematic.
 
-mai-sniff is not affiliated with or endorsed by Texas Instruments, SONOFF
-(ITEAD) or SMLIGHT.
+mai-sniff is not affiliated with or endorsed by Texas Instruments, Silicon
+Labs, SONOFF (ITEAD), SMLIGHT or Seeed Studio.
 
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
 [MIT license](LICENSE-MIT) at your option.
 
-The firmware includes TI SimpleLink SDK code under the BSD-3-Clause licence,
-and both binaries include Rust crates; their notices are in
+The TI firmware includes SimpleLink SDK code under the BSD-3-Clause licence,
+the Silicon Labs firmware Simplicity SDK code and the RAIL library under the
+Zlib licence and Arm CMSIS headers under Apache-2.0, and all binaries include
+Rust crates; their notices are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). After changing dependencies,
 regenerate its crate section with `uv run tools/gen-notices.py`; CI fails
 while it is stale.

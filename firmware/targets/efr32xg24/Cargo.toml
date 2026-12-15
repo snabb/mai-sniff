@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["boards/slzb-07mg24", "boards/xiao-mg24"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/snabb/mai-sniff"
+publish = false
+
+[workspace.dependencies]
+silabs-build = { path = "../../shared/silabs-build" }
+silabs-sys = { path = "../../shared/silabs-sys" }
+silabs-rf = { path = "../../shared/silabs-rf" }
+silabs-rt = { path = "../../shared/silabs-rt" }
+sniff-app = { path = "../../shared/sniff-app" }
+cortex-m-rt = "0.7.7"
+
+[profile.dev]
+opt-level = "s"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = true

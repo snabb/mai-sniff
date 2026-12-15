@@ -1,0 +1,61 @@
+name: Simplicity SDK
+description: The parts of Silicon Labs' Simplicity SDK the EFR32 firmware build reads, cached
+runs:
+  using: composite
+  steps:
+    # The key covers this file, so changing the version or the paths refetches.
+    - id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/simplicity-sdk
+        key: simplicity-sdk-${{ hashFiles('.github/actions/simplicity-sdk/action.yml') }}
+
+    # Since 2025.12 the SDK ships only as a Conan package (what `slt install`
+    # fetches), 837 MB compressed; the build reads 30 MB of it. The URL pins
+    # recipe and package revisions, the hash the archive.
+    - name: Fetch the SDK
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        URL: https://conan.silabs.net/v2/conans/simplicity-sdk/2026.6.2/silabs/_/revisions/01d3aa603a2e4de672a78e22a49af1d2/packages/d174c6c754e8f78a6f4119a6c96fdf96988f562b/revisions/6282063cc48b077ae94090d823619e99/files/conan_package.tgz
+        SHA256: fdf73bfb67c722c1654a73a86559d38a330e4dfc0fba580531c32b311793c192
+      run: |
+        archive="$RUNNER_TEMP/simplicity-sdk.tgz"
+        sdk="$RUNNER_TEMP/simplicity-sdk"
+        curl --fail --silent --show-error --location --retry 3 --output "$archive" "$URL"
+        echo "$SHA256  $archive" | sha256sum --check --quiet
+        mkdir -p "$sdk"
+        tar -xzf "$archive" -C "$sdk" \
+          License.txt \
+          simplicity_sdk.slcs \
+          cmsis/Core/Include \
+          platform_core/platform/Device/SiliconLabs/EFR32MG24 \
+          platform_core/platform/common \
+          platform_core/platform/driver/gpio \
+          platform_core/platform/emlib \
+          platform_core/platform/peripheral \
+          platform_core/platform/security/sl_component/se_manager \
+          platform_core/platform/security/sl_component/sl_protocol_crypto \
+          platform_core/platform/security/sl_component/sli_psec_common \
+          platform_core/platform/security/sl_component/sli_psec_osal \
+          platform_core/platform/service/clock_manager \
+          platform_core/platform/service/device_init \
+          platform_core/platform/service/device_manager \
+          platform_core/platform/service/hfxo_manager \
+          platform_core/platform/service/interrupt_manager \
+          platform_core/platform/service/memory_manager \
+          platform_core/platform/service/power_manager \
+          platform_core/platform/service/sleeptimer \
+          platform_core/platform/service/udelay \
+          rail_library/common \
+          rail_library/chip/efr32/efr32xg2x \
+          rail_library/protocol \
+          rail_library/plugin \
+          rail_library/autogen/librail_release/librail_efr32xg24_gcc_release.a
+        rm "$archive"
+
+    # The value written to GITHUB_ENV is the runner's own path, not input.
+    - name: Point the build at it
+      shell: bash
+      run: | # zizmor: ignore[github-env]
+        echo "SIMPLICITY_SDK_DIR=$RUNNER_TEMP/simplicity-sdk" >> "$GITHUB_ENV"

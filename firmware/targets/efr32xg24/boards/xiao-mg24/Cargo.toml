@@ -1,0 +1,18 @@
+[package]
+name = "mai-sniff-xiao-mg24"
+description = "mai-sniff firmware for the Seeed Studio XIAO MG24"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sniff-app.workspace = true
+silabs-sys.workspace = true
+silabs-rf.workspace = true
+silabs-rt.workspace = true
+cortex-m-rt.workspace = true
+
+[build-dependencies]
+silabs-build.workspace = true

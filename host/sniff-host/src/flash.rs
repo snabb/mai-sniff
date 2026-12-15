@@ -4,7 +4,7 @@
 
 use serialport::SerialPort;
 
-use crate::board::{Board, Dongle};
+use crate::board::{Dongle, Rom};
 use crate::bsl::{self, Bsl, MAX_READ_WORDS};
 use crate::chip::{self, Ccfg, ChipInfo};
 use crate::image::FlashImage;
@@ -40,15 +40,15 @@ pub enum Error {
     },
 }
 
-/// Refuse images whose CCFG would disable USB reflashing on `board` or
+/// Refuse images whose CCFG would disable USB reflashing on `rom`'s board or
 /// keep the image from booting.
-pub fn check(image: &FlashImage, board: &Board) -> Result<(), Error> {
+pub fn check(image: &FlashImage, rom: &Rom) -> Result<(), Error> {
     let ccfg = image.ccfg().ok_or_else(|| {
         Error::Refused(vec![
             "the image has no CCFG; the device would not boot it".into(),
         ])
     })?;
-    let problems = ccfg.problems(board.backdoor);
+    let problems = ccfg.problems(rom.backdoor);
     if problems.is_empty() {
         Ok(())
     } else {
@@ -59,22 +59,22 @@ pub fn check(image: &FlashImage, board: &Board) -> Result<(), Error> {
 /// A dongle held in its ROM bootloader.
 pub struct Session {
     bsl: Bsl<Box<dyn SerialPort>>,
-    board: &'static Board,
+    rom: &'static Rom,
     chip: ChipInfo,
 }
 
 impl Session {
-    /// Reset the dongle into its bootloader and identify the chip.
-    pub fn open(dongle: &Dongle, baud: u32) -> Result<Self, Error> {
-        let board = dongle.board;
+    /// Reset the dongle, whose chip `rom` describes, into its bootloader
+    /// and identify the chip.
+    pub fn open(dongle: &Dongle, rom: &'static Rom, baud: u32) -> Result<Self, Error> {
         let mut port = dongle.open(baud)?;
-        board.enter_bootloader(&mut *port)?;
+        rom.enter_bootloader(&mut *port)?;
         // Whatever the firmware sent before the reset.
         port.clear(serialport::ClearBuffer::Input)?;
         let mut bsl = Bsl::new(port);
         bsl.sync()?;
-        let chip = ChipInfo::read(&mut bsl, board.family)?;
-        Ok(Self { bsl, board, chip })
+        let chip = ChipInfo::read(&mut bsl, rom.family)?;
+        Ok(Self { bsl, rom, chip })
     }
 
     /// The identified chip.
@@ -150,7 +150,7 @@ impl Session {
             image.family() == self.chip.family && image.flash_size() == self.chip.flash_size,
             "image laid out for another chip"
         );
-        check(image, self.board)?;
+        check(image, self.rom)?;
 
         let ccfg = self.chip.ccfg_sector();
         let sectors: Vec<u32> = image.sectors().filter(|&s| s != ccfg).collect();
@@ -188,7 +188,7 @@ impl Session {
     /// Leave the bootloader and start the flash image.
     pub fn run(self) -> Result<(), Error> {
         let mut port = self.bsl.into_inner();
-        self.board.reset(&mut *port)?;
+        self.rom.reset(&mut *port)?;
         Ok(())
     }
 }

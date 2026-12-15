@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! The supported dongles: their chip family, bootloader backdoor, and how
-//! the USB bridge's modem lines reach RESET_N and the backdoor pin.
+//! The supported dongles: their radio chip's bootloader, and how the USB
+//! bridge reaches the chip's reset and bootloader-request pins.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -11,6 +11,8 @@ use std::time::Duration;
 use serialport::SerialPort;
 
 use crate::chip::{Backdoor, Family};
+use crate::gbl::AppSpace;
+use crate::gpio;
 
 /// A supported dongle.
 #[derive(Debug)]
@@ -20,12 +22,70 @@ pub struct Board {
     /// Substring of the dongle's `/dev/serial/by-id` name (the USB bridge's
     /// manufacturer and product strings), compared case-insensitively.
     by_id: &'static str,
+    /// How the chip is flashed.
+    pub loader: Loader,
+    /// Whether the board can switch between an onboard and an external
+    /// antenna.
+    pub antenna_switch: bool,
+}
+
+/// The bootloader that flashes a board's chip.
+#[derive(Debug)]
+pub enum Loader {
+    /// TI's ROM bootloader, entered through the CCFG backdoor pin.
+    Rom(Rom),
+    /// Silicon Labs' Gecko Bootloader with UART XMODEM, in flash below the
+    /// application.
+    Gecko(Gecko),
+    /// An onboard debug probe, driven by probe-rs rather than this tool.
+    Probe(Probe),
+}
+
+/// A TI chip flashed through its ROM bootloader.
+#[derive(Debug)]
+pub struct Rom {
     /// The radio chip's family.
     pub family: Family,
     /// The backdoor CCFG must enable for the board to stay reachable over
     /// USB.
     pub backdoor: Backdoor,
     wiring: Wiring,
+}
+
+/// A Silicon Labs chip flashed through the Gecko Bootloader, whose reset
+/// and bootloader-request pins hang on CP2102N GPIO lines, both active low.
+#[derive(Debug)]
+pub struct Gecko {
+    /// The CP2102N GPIO line on RESETn.
+    reset_line: u32,
+    /// The CP2102N GPIO line on the pin the bootloader samples at reset.
+    boot_line: u32,
+    /// Where applications go.
+    pub app_space: AppSpace,
+}
+
+/// A chip flashed over SWD through a debug probe on the same USB device as
+/// its UART.
+#[derive(Debug)]
+pub struct Probe {
+    /// probe-rs's name for the chip.
+    pub chip: &'static str,
+    /// The chip's whole flash, bootloader included.
+    pub flash: std::ops::Range<u32>,
+    /// The probe's USB vendor and product ID, `VID:PID` as probe-rs's
+    /// `--probe` takes them.
+    usb_id: &'static str,
+}
+
+impl Probe {
+    /// probe-rs's `--probe` selector: the USB serial pins down this board
+    /// when several probes are attached.
+    pub fn selector(&self, serial: Option<&str>) -> String {
+        match serial {
+            Some(serial) => format!("{}:{serial}", self.usb_id),
+            None => self.usb_id.to_owned(),
+        }
+    }
 }
 
 /// How DTR and RTS reach RESET_N and the DIO15 backdoor. "Asserted" is the
@@ -55,33 +115,78 @@ enum Wiring {
 pub const ZBDONGLE_P: Board = Board {
     name: "zbdongle-p",
     by_id: "Sonoff_Zigbee_3.0_USB_Dongle_Plus",
-    family: Family::Cc26x2,
-    backdoor: Backdoor {
-        pin: 15,
-        active_high: false,
-    },
-    wiring: Wiring::Gate,
+    loader: Loader::Rom(Rom {
+        family: Family::Cc26x2,
+        backdoor: Backdoor {
+            pin: 15,
+            active_high: false,
+        },
+        wiring: Wiring::Gate,
+    }),
+    antenna_switch: false,
 };
 
 /// SMLIGHT SLZB-07p10 (CC2674P10, CP2102N).
 pub const SLZB_07P10: Board = Board {
     name: "slzb-07p10",
     by_id: "SLZB-07p10",
-    family: Family::Cc26x4,
-    // As in all of SMLIGHT's published images' CCFG.
-    backdoor: Backdoor {
-        pin: 15,
-        active_high: false,
-    },
-    wiring: Wiring::Direct,
+    loader: Loader::Rom(Rom {
+        family: Family::Cc26x4,
+        // As in all of SMLIGHT's published images' CCFG.
+        backdoor: Backdoor {
+            pin: 15,
+            active_high: false,
+        },
+        wiring: Wiring::Direct,
+    }),
+    antenna_switch: false,
+};
+
+/// SMLIGHT SLZB-07Mg24 (EFR32MG24A020F1024, CP2102N): GPIO.4 on RESETn,
+/// GPIO.5 on PA00, which SMLIGHT's Gecko Bootloader samples. That
+/// bootloader takes the first 24 KB of the 1 MB flash.
+pub const SLZB_07MG24: Board = Board {
+    name: "slzb-07mg24",
+    by_id: "SLZB-07Mg24",
+    loader: Loader::Gecko(Gecko {
+        reset_line: 4,
+        boot_line: 5,
+        app_space: AppSpace {
+            start: 0x0800_6000,
+            end: 0x0810_0000,
+        },
+    }),
+    antenna_switch: false,
+};
+
+/// Seeed Studio XIAO MG24 and XIAO MG24 Sense (EFR32MG24B220F1536): a
+/// SAMD11 provides both the UART and a CMSIS-DAP probe, and there is no
+/// UART bootloader.
+pub const XIAO_MG24: Board = Board {
+    name: "xiao-mg24",
+    by_id: "XIAO_MG24",
+    loader: Loader::Probe(Probe {
+        chip: "EFR32MG24B220F1536IM48",
+        flash: 0x0800_0000..0x0818_0000,
+        usb_id: "2886:0062",
+    }),
+    antenna_switch: true,
 };
 
 /// Every supported board.
-pub static BOARDS: [Board; 2] = [ZBDONGLE_P, SLZB_07P10];
+pub static BOARDS: [Board; 4] = [ZBDONGLE_P, SLZB_07P10, SLZB_07MG24, XIAO_MG24];
 
 /// The board called `name`.
 pub fn by_name(name: &str) -> Option<&'static Board> {
     BOARDS.iter().find(|b| b.name == name)
+}
+
+/// The board of the dongle with this [`Board::short_name`].
+pub fn by_short_name(name: &str) -> Option<&'static Board> {
+    BOARDS.iter().find(|b| {
+        name.strip_prefix(b.name)
+            .is_some_and(|rest| rest.starts_with('-'))
+    })
 }
 
 impl Board {
@@ -92,16 +197,45 @@ impl Board {
     }
 
     /// Open the dongle's port and leave its chip running. On a directly
-    /// wired board this resets the chip: the kernel asserts both lines on
-    /// open.
+    /// wired TI board this resets the chip: the kernel asserts both lines
+    /// on open.
     pub fn open(&self, path: &Path, baud: u32) -> serialport::Result<Box<dyn SerialPort>> {
         let mut port = serialport::new(path.to_string_lossy(), baud)
             .timeout(Duration::from_millis(50))
             .open()?;
-        self.set_running(&mut *port)?;
+        if let Loader::Rom(rom) = &self.loader {
+            rom.set_running(&mut *port)?;
+        }
         Ok(port)
     }
 
+    /// A short name for the dongle at `path`, stable across replugging: the
+    /// board name and the start of the USB serial number.
+    pub fn short_name(&self, path: &Path) -> Option<String> {
+        let serial = self.usb_serial(path)?;
+        Some(format!(
+            "{}-{}",
+            self.name,
+            serial.get(..8).unwrap_or(serial)
+        ))
+    }
+
+    /// The USB serial number in the by-id name `path`. It is the last
+    /// `_`-separated field before the interface suffix; product strings
+    /// such as `XIAO_MG24__Sense__CMSIS-DAP` may follow `by_id`.
+    pub fn usb_serial<'a>(&self, path: &'a Path) -> Option<&'a str> {
+        let name = path.file_name()?.to_str()?;
+        let start = name
+            .to_ascii_lowercase()
+            .find(&self.by_id.to_ascii_lowercase())?;
+        let rest = &name[start + self.by_id.len()..];
+        let (_, serial) = rest.rsplit_once('_')?;
+        let serial = serial.split('-').next()?;
+        (!serial.is_empty()).then_some(serial)
+    }
+}
+
+impl Rom {
     /// Put the lines in the running state.
     pub fn set_running(&self, port: &mut dyn SerialPort) -> serialport::Result<()> {
         match self.wiring {
@@ -166,21 +300,48 @@ impl Board {
             }
         }
     }
+}
 
-    /// A short name for the dongle at `path`, stable across replugging: the
-    /// board name and the start of the USB serial number.
-    pub fn short_name(&self, path: &Path) -> Option<String> {
-        let name = path.file_name()?.to_str()?;
-        let start = name
-            .to_ascii_lowercase()
-            .find(&self.by_id.to_ascii_lowercase())?;
-        let serial = name[start + self.by_id.len()..].strip_prefix('_')?;
-        let serial = serial.split('-').next()?;
-        Some(format!(
-            "{}-{}",
-            self.name,
-            serial.get(..8).unwrap_or(serial)
-        ))
+impl Gecko {
+    /// Reset the chip into the bootloader through the CP2102N behind
+    /// `port`, a tty.
+    pub fn enter_bootloader(&self, port: &Path) -> Result<(), gpio::Error> {
+        let ms = Duration::from_millis;
+        // Reset with the request pin low, which the bootloader samples as it
+        // starts.
+        self.sequence(
+            port,
+            &[
+                (true, true, ms(10)),
+                (false, false, ms(10)),
+                (true, false, ms(200)),
+                (true, true, ms(10)),
+            ],
+        )
+    }
+
+    /// Reset the chip into its application through the CP2102N behind
+    /// `port`, a tty.
+    pub fn reset(&self, port: &Path) -> Result<(), gpio::Error> {
+        let ms = Duration::from_millis;
+        self.sequence(
+            port,
+            &[
+                (true, true, ms(10)),
+                (false, true, ms(10)),
+                (true, true, ms(10)),
+            ],
+        )
+    }
+
+    /// Drive (RESETn, request) through `steps` of levels and durations,
+    /// then let both lines go.
+    fn sequence(&self, port: &Path, steps: &[(bool, bool, Duration)]) -> Result<(), gpio::Error> {
+        let steps: Vec<_> = steps
+            .iter()
+            .map(|&(reset, boot, hold)| ([(self.reset_line, reset), (self.boot_line, boot)], hold))
+            .collect();
+        gpio::Cp210x::for_tty(port)?.sequence(&steps)
     }
 }
 
@@ -232,14 +393,13 @@ pub fn find() -> Vec<Dongle> {
     found
 }
 
-/// The board of the dongle at `path`: matched by its by-id name, also when
-/// `path` is another name of the same device such as `/dev/ttyUSB0`.
-pub fn for_port(path: &Path) -> Option<&'static Board> {
+/// The dongle at `path`, under its by-id name, which holds its USB serial
+/// number, also when `path` is another name such as `/dev/ttyUSB0`.
+pub fn for_port(path: &Path) -> Option<Dongle> {
     let device = path.canonicalize().ok()?;
     find()
         .into_iter()
         .find(|d| d.path.canonicalize().ok().as_ref() == Some(&device))
-        .map(|d| d.board)
 }
 
 /// The single attached dongle, or why there is not exactly one.
@@ -309,11 +469,70 @@ mod tests {
         );
         assert!(SLZB_07P10.matches("usb-SMLIGHT_SMLIGHT_SLZB-07P10_0-if00-port0"));
         assert!(!ZBDONGLE_P.matches("usb-SMLIGHT_SMLIGHT_SLZB-07p10_0-if00-port0"));
+        assert!(!SLZB_07P10.matches("usb-SMLIGHT_SMLIGHT_SLZB-07Mg24_0-if00-port0"));
+    }
+
+    #[test]
+    fn slzb_mg24_by_id_name() {
+        let path = Path::new(
+            "/dev/serial/by-id/usb-SMLIGHT_SMLIGHT_SLZB-07Mg24_89abcdef0123456789abcdef01234567-if00-port0",
+        );
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let found: Vec<_> = BOARDS.iter().filter(|b| b.matches(name)).collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].short_name(path).as_deref(),
+            Some("slzb-07mg24-89abcdef")
+        );
+    }
+
+    #[test]
+    fn short_names_lead_back_to_the_board() {
+        for board in &BOARDS {
+            let name = format!("{}-0123ABCD", board.name);
+            assert_eq!(by_short_name(&name).map(|b| b.name), Some(board.name));
+        }
+        assert!(by_short_name("xiao-mg24").is_none());
+        assert!(by_short_name("other-0123ABCD").is_none());
+    }
+
+    #[test]
+    fn xiao_mg24_by_id_name() {
+        let path = Path::new(
+            "/dev/serial/by-id/usb-Seeed_Studio_Seeed_Studio_XIAO_MG24__Sense__CMSIS-DAP_0123ABCD-if02",
+        );
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let found: Vec<_> = BOARDS.iter().filter(|b| b.matches(name)).collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "xiao-mg24");
+        assert_eq!(XIAO_MG24.usb_serial(path), Some("0123ABCD"));
+        assert_eq!(
+            XIAO_MG24.short_name(path).as_deref(),
+            Some("xiao-mg24-0123ABCD")
+        );
+        // Assumed: the plain board's product string drops "(Sense)".
+        assert!(XIAO_MG24.matches("usb-Seeed_Studio_Seeed_Studio_XIAO_MG24_CMSIS-DAP_0-if02"));
+        let Loader::Probe(probe) = &XIAO_MG24.loader else {
+            panic!("not a probe board");
+        };
+        assert_eq!(probe.selector(Some("0123ABCD")), "2886:0062:0123ABCD");
+        assert_eq!(probe.selector(None), "2886:0062");
+        assert_eq!(XIAO_MG24.usb_serial(Path::new("/dev/ttyACM0")), None);
     }
 
     #[test]
     fn boards_are_found_by_name() {
-        assert_eq!(by_name("slzb-07p10").unwrap().family, Family::Cc26x4);
+        assert!(matches!(
+            by_name("slzb-07p10").unwrap().loader,
+            Loader::Rom(Rom {
+                family: Family::Cc26x4,
+                ..
+            })
+        ));
+        assert!(matches!(
+            by_name("slzb-07mg24").unwrap().loader,
+            Loader::Gecko(_)
+        ));
         assert!(by_name("cc2652p").is_none());
     }
 }

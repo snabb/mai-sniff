@@ -93,6 +93,13 @@ fn csa2_prn_e(counter: u16, channel_id: u16) -> u16 {
     x ^ channel_id
 }
 
+/// Whether connInterval, transmitWindowOffset and connSupervisionTimeout are
+/// in their ranges (§2.3.3.1, §4.5.2), so that a malformed request cannot
+/// hold the sniffer for minutes.
+fn timing_valid(interval: u16, win_offset: u16, timeout: u16) -> bool {
+    (6..=3200).contains(&interval) && win_offset <= interval && (10..=3200).contains(&timeout)
+}
+
 /// The LLData of a `CONNECT_IND` or `AUX_CONNECT_REQ` (§2.3.3.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LlData {
@@ -134,6 +141,12 @@ impl LlData {
             hop: b[21] & 0x1f,
             sca: b[21] >> 5,
         })
+    }
+
+    /// Whether the timing parameters are in their ranges; do not follow the
+    /// connection otherwise.
+    pub fn timing_valid(&self) -> bool {
+        timing_valid(self.interval, self.win_offset, self.timeout)
     }
 
     /// Worst-case accuracy of the central's clock in ppm (Table 2.11).
@@ -524,7 +537,9 @@ pub struct Connection {
     establish_by_ns: Option<u64>,
     /// Counter of the event [`Connection::next_event`] plans next.
     next: u16,
-    planned: [Option<Planned>; 4],
+    /// More than any radio queues windows, as packets of events already over
+    /// may still be waiting to be read.
+    planned: [Option<Planned>; 8],
     current: Option<Current>,
     map_update: Option<(u16, ChannelMap)>,
     update: Option<ConnectionUpdate>,
@@ -577,7 +592,7 @@ impl Connection {
                     + 6 * u64::from(ll.interval) * UNIT_NS,
             ),
             next: 0,
-            planned: [None; 4],
+            planned: [None; 8],
             current: None,
             map_update: None,
             update: None,
@@ -750,7 +765,11 @@ impl Connection {
         let next = self.next;
         let due = |instant: u16| instant.wrapping_sub(next) as i16 >= 0;
         match control {
-            Control::ConnectionUpdate(u) if due(u.instant) => self.update = Some(u),
+            Control::ConnectionUpdate(u)
+                if due(u.instant) && timing_valid(u.interval, u.win_offset, u.timeout) =>
+            {
+                self.update = Some(u)
+            }
             Control::ChannelMap { map, instant } if due(instant) => {
                 self.map_update = Some((instant, map))
             }
@@ -945,6 +964,57 @@ mod tests {
             hear(&mut conn, expected + 10_000, &empty),
             Direction::CentralToPeripheral
         );
+    }
+
+    #[test]
+    fn packets_of_a_past_event_keep_their_turn_while_planning_ahead() {
+        let mut conn = follow();
+        let e0 = conn.next_event();
+        for _ in 0..3 {
+            conn.next_event();
+        }
+        let anchor = e0.start_ns + 1_000_000;
+        let empty = [0x01, 0x00];
+        hear(&mut conn, anchor, &empty);
+        // The radio's queue is refilled before the next packet is read.
+        conn.next_event();
+        assert_eq!(
+            hear(&mut conn, anchor + 230_000, &empty),
+            Direction::PeripheralToCentral
+        );
+    }
+
+    #[test]
+    fn out_of_range_timing_is_not_followed() {
+        let ll = AdvPdu::parse(&connect_ind_pdu())
+            .unwrap()
+            .connect_ind()
+            .unwrap()
+            .ll;
+        assert!(ll.timing_valid());
+        for bad in [
+            LlData { interval: 0, ..ll },
+            LlData {
+                interval: 0xffff,
+                ..ll
+            },
+            LlData {
+                win_offset: 25,
+                ..ll
+            },
+            LlData {
+                timeout: 0xffff,
+                ..ll
+            },
+        ] {
+            assert!(!bad.timing_valid(), "{bad:?}");
+        }
+        let mut conn = follow();
+        let e0 = conn.next_event();
+        // Interval 0xffff, instant 2.
+        let ind = [0x03, 12, 0x00, 1, 2, 0, 0xff, 0xff, 0, 0, 100, 0, 2, 0];
+        hear(&mut conn, e0.start_ns + 1_000_000, &ind);
+        assert!(conn.update.is_none());
     }
 
     #[test]

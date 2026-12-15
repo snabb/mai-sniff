@@ -5,6 +5,7 @@
 use core::ptr::{addr_of, addr_of_mut, read_volatile, write_volatile};
 
 use simplelink_sys as sys;
+use sniff_radio::{BleConfig, BlePacket, BlePhy, BleRxPhy, BleWindow};
 
 const CRC_LEN: usize = 3;
 /// Appended after the CRC: RSSI, 2-byte BLE5 status, 4-byte timestamp.
@@ -18,82 +19,6 @@ pub(crate) const ELEMENT_MAX: usize = 2 + 255 + CRC_LEN + TRAILER_LEN;
 /// honours it too). SmartRF Studio emits it as "Support for BLE 4.2 Data
 /// Length Extension".
 pub(crate) const LENGTH_OVERRIDE: u32 = 0x00ff_8a53;
-
-/// PHY to listen on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlePhy {
-    /// LE 1M.
-    Le1M,
-    /// LE 2M.
-    Le2M,
-    /// LE Coded; S=2 and S=8 are told apart per packet.
-    LeCoded,
-}
-
-/// PHY a packet arrived on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BleRxPhy {
-    /// LE 1M.
-    Le1M,
-    /// LE 2M.
-    Le2M,
-    /// LE Coded, S=8.
-    LeCodedS8,
-    /// LE Coded, S=2.
-    LeCodedS2,
-}
-
-/// What to receive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BleConfig {
-    /// Link Layer channel index, 0 to 39.
-    pub channel: u8,
-    /// PHY.
-    pub phy: BlePhy,
-    /// Access address.
-    pub access_address: u32,
-    /// CRC initial value, 24 bits.
-    pub crc_init: u32,
-    /// Listen on the primary advertising channels in turn, starting from
-    /// `channel`, each until [`crate::Radio::advance_ring`]. The radio moves
-    /// on by itself, much sooner than a new command could be posted.
-    pub ring: bool,
-}
-
-/// A one-off reception, such as for the packet an AuxPtr points to or a
-/// connection event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BleWindow {
-    /// Link Layer channel index, 0 to 39.
-    pub channel: u8,
-    /// PHY.
-    pub phy: BlePhy,
-    /// Access address.
-    pub access_address: u32,
-    /// CRC initial value, 24 bits.
-    pub crc_init: u32,
-    /// Listen from here, on [`crate::Radio::now_ns`]'s clock.
-    pub start_ns: u64,
-    /// Give up here unless a packet has synced.
-    pub end_ns: u64,
-}
-
-/// A received BLE packet.
-#[derive(Debug)]
-pub struct BlePacket<'a> {
-    /// Packet start, in nanoseconds on [`crate::Radio::now_ns`]'s clock.
-    pub timestamp_ns: u64,
-    /// Link Layer channel index.
-    pub channel: u8,
-    /// PHY.
-    pub phy: BleRxPhy,
-    /// Signal strength in dBm.
-    pub rssi_dbm: i8,
-    /// Whether the CRC matched.
-    pub crc_ok: bool,
-    /// PDU header, payload and the 3 CRC bytes.
-    pub pdu_and_crc: &'a [u8],
-}
 
 /// The channels of the ring, in order.
 pub(crate) const RING: [u8; 3] = [37, 38, 39];

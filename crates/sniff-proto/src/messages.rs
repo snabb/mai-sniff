@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTO_VERSION: u16 = 11;
+pub const PROTO_VERSION: u16 = 12;
 
 /// Host to device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +23,15 @@ pub enum HostMessage {
     EnergyScan(EnergyScan),
 }
 
+/// An antenna, on boards with a switch between two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Antenna {
+    /// Part of the board: a ceramic chip, a PCB trace or a soldered wire.
+    Onboard,
+    /// On the board's antenna connector.
+    External,
+}
+
 /// An energy-detect measurement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnergyScan {
@@ -30,6 +39,8 @@ pub struct EnergyScan {
     pub channel: u8,
     /// How long to listen, at most [`EnergyScan::MAX_DURATION_US`].
     pub duration_us: u32,
+    /// Antenna; `None` is the onboard one. Ignored on boards without a switch.
+    pub antenna: Option<Antenna>,
 }
 
 impl EnergyScan {
@@ -46,6 +57,8 @@ pub struct Ieee802154Rx {
     pub bad_fcs: bool,
     /// Leave out frames weaker than this, in dBm; `i8::MIN` keeps all.
     pub min_rssi_dbm: i8,
+    /// Antenna; `None` is the onboard one. Ignored on boards without a switch.
+    pub antenna: Option<Antenna>,
 }
 
 impl Ieee802154Rx {
@@ -58,6 +71,7 @@ impl Ieee802154Rx {
             channel,
             bad_fcs: false,
             min_rssi_dbm: i8::MIN,
+            antenna: None,
         }
     }
 }
@@ -103,6 +117,8 @@ pub struct BleRx {
     /// Advertising channel PDU kinds to keep, bit n for the nth
     /// `sniff_ble::AdvKind`.
     pub adv_kinds: u16,
+    /// Antenna; `None` is the onboard one. Ignored on boards without a switch.
+    pub antenna: Option<Antenna>,
 }
 
 impl BleRx {
@@ -129,6 +145,7 @@ impl BleRx {
             min_rssi_dbm: i8::MIN,
             addresses: [None; Self::MAX_ADDRESSES],
             adv_kinds: u16::MAX,
+            antenna: None,
         }
     }
 }
@@ -223,7 +240,8 @@ pub struct Hello<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlePacket<'a> {
     /// Start of the packet in nanoseconds on the device's clock, which starts
-    /// at an arbitrary point. Resolution is the radio timer's 250 ns.
+    /// at an arbitrary point. Resolution is the radio timer's: 250 ns on TI,
+    /// 1 µs on Silicon Labs.
     pub timestamp_ns: u64,
     /// Link Layer channel index.
     pub channel: u8,
@@ -269,7 +287,8 @@ pub struct Ieee802154Packet<'a> {
     pub rssi_dbm: i8,
     /// Whether the FCS matched.
     pub fcs_ok: bool,
-    /// Receiver correlation over the frame, 0 to 63; higher is cleaner.
+    /// Link quality, 0 to 63; higher is cleaner. The receiver's correlation
+    /// over the frame on TI, RAIL's LQI divided by 4 on Silicon Labs.
     pub correlation: u8,
     /// PSDU: MAC header, payload and the 2-byte FCS.
     pub psdu: &'a [u8],
@@ -369,6 +388,7 @@ mod tests {
             min_rssi_dbm: -70,
             addresses: [Some(BleTarget::Irk([0xff; 16])); BleRx::MAX_ADDRESSES],
             adv_kinds: 0x2a,
+            antenna: Some(Antenna::External),
             ..BleRx::advertising(39, BlePhy::LeCoded)
         });
         let mut buf = [0u8; crate::MAX_MESSAGE_LEN];

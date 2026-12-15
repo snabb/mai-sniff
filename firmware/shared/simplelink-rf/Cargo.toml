@@ -9,3 +9,4 @@ publish = false
 
 [dependencies]
 simplelink-sys = { path = "../simplelink-sys" }
+sniff-radio = { path = "../sniff-radio" }

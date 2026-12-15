@@ -10,6 +10,4 @@ publish = false
 [dependencies]
 sniff-ble = { path = "../../../crates/sniff-ble" }
 sniff-proto = { path = "../../../crates/sniff-proto" }
-simplelink-rf = { path = "../simplelink-rf" }
-simplelink-rt = { path = "../simplelink-rt" }
-simplelink-sys = { path = "../simplelink-sys" }
+sniff-radio = { path = "../sniff-radio" }

@@ -1,6 +1,6 @@
 [package]
 name = "mai-sniff"
-description = "BLE and IEEE 802.15.4 sniffer for TI CC26xx dongles"
+description = "BLE and IEEE 802.15.4 sniffer for TI CC26xx and Silicon Labs EFR32MG24 dongles"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

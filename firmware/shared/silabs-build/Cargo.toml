@@ -1,0 +1,11 @@
+[package]
+name = "silabs-build"
+description = "Build-script support for the Silicon Labs crates: Simplicity SDK paths and defines, and each board's compile of the SDK platform sources"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/snabb/mai-sniff"
+publish = false
+
+[dependencies]
+cc = "1.13"

@@ -95,7 +95,7 @@ fn main() {
             continue;
         };
         advertisers.note(&adv);
-        let Some(request) = adv.connect_ind() else {
+        let Some(request) = adv.connect_ind().filter(|r| r.ll.timing_valid()) else {
             continue;
         };
         let csa2 = advertisers.csa2(&request);

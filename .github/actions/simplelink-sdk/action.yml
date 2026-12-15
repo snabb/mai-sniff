@@ -1,0 +1,15 @@
+name: SimpleLink SDK
+description: The parts of TI's SimpleLink CC13xx/CC26xx SDK the TI firmware build reads
+runs:
+  using: composite
+  steps:
+    # Only the directories the build reads: the whole SDK is several GB.
+    - name: Fetch the SimpleLink SDK
+      shell: bash
+      run: | # zizmor: ignore[github-env]
+        sdk="$RUNNER_TEMP/simplelink-lowpower-f2-sdk"
+        git clone --quiet --depth 1 --branch lpf2-8.33.00.16 --filter=blob:none --sparse \
+          https://github.com/TexasInstruments/simplelink-lowpower-f2-sdk "$sdk"
+        git -C "$sdk" sparse-checkout set .metadata kernel/nortos source/ti/devices/cc13x2_cc26x2 \
+          source/ti/devices/cc13x4_cc26x4 source/ti/drivers source/ti/log
+        echo "SIMPLELINK_SDK_DIR=$sdk" >> "$GITHUB_ENV"

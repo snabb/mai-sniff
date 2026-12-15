@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workspace: [cc13x2-cc26x2, cc13x4-cc26x4]
+        workspace: [cc13x2-cc26x2, cc13x4-cc26x4, efr32xg24]
     defaults:
       run:
         working-directory: firmware/targets/${{ matrix.workspace }}
@@ -50,6 +50,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/firmware-toolchain
+      - if: startsWith(matrix.workspace, 'cc13')
+        uses: ./.github/actions/simplelink-sdk
+      - if: matrix.workspace == 'efr32xg24'
+        uses: ./.github/actions/simplicity-sdk
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # .cargo/config.toml at the root puts every workspace's output in target/.

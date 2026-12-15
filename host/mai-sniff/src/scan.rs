@@ -6,9 +6,10 @@ use anyhow::{Context, Result};
 use clap::Args;
 use sniff_host::board::Dongle;
 use sniff_host::device::Device;
-use sniff_proto::{EnergyScan, Ieee802154Rx};
+use sniff_proto::{Antenna, EnergyScan, Ieee802154Rx};
 
 use crate::capture::ieee802154_frequency_mhz;
+use crate::{check_antenna, parse_antenna};
 
 /// Options of `scan`.
 #[derive(Args)]
@@ -19,6 +20,11 @@ pub struct ScanArgs {
     /// Number of sweeps over all channels; bursty traffic needs several.
     #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u32).range(1..))]
     sweeps: u32,
+    /// Antenna to receive with, on boards that can switch (XIAO MG24):
+    /// `onboard`, part of the board, or `external`, on its connector.
+    /// Onboard by default.
+    #[arg(long, value_parser = parse_antenna)]
+    antenna: Option<Antenna>,
 }
 
 /// Shown as an empty bar; below the receiver's noise floor.
@@ -28,6 +34,7 @@ const FLOOR_DBM: i8 = -100;
 /// strongest signal seen and the mean of each sweep's strongest: close to
 /// the maximum for a steady signal, well below it for bursts.
 pub fn run(dongle: &Dongle, args: &ScanArgs) -> Result<()> {
+    check_antenna(dongle.board, args.antenna)?;
     let (mut device, _hello) = Device::open(dongle)
         .with_context(|| format!("talking to the firmware on {}", dongle.path.display()))?;
     let channels: Vec<u8> = Ieee802154Rx::CHANNELS.collect();
@@ -38,6 +45,7 @@ pub fn run(dongle: &Dongle, args: &ScanArgs) -> Result<()> {
             let scan = EnergyScan {
                 channel,
                 duration_us: args.dwell_ms * 1000,
+                antenna: args.antenna,
             };
             let rssi = device
                 .energy_scan(&scan)?

@@ -1,0 +1,14 @@
+[package]
+name = "silabs-rf"
+description = "RAIL radio backend for mai-sniff on Silicon Labs EFR32"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/snabb/mai-sniff"
+publish = false
+
+[dependencies]
+silabs-sys = { path = "../silabs-sys" }
+sniff-ble = { path = "../../../crates/sniff-ble" }
+sniff-radio = { path = "../sniff-radio" }
+critical-section = "1.2"

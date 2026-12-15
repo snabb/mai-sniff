@@ -62,10 +62,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cc2652p"
-version = "0.1.0"
-
-[[package]]
 name = "cexpr"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -207,7 +203,6 @@ name = "mai-sniff-zbdongle-p"
 version = "0.1.0"
 dependencies = [
  "cc",
- "cc2652p",
  "cortex-m-rt",
  "simplelink-rf",
  "simplelink-rt",
@@ -390,6 +385,7 @@ name = "simplelink-rf"
 version = "0.1.0"
 dependencies = [
  "simplelink-sys",
+ "sniff-radio",
 ]
 
 [[package]]
@@ -399,6 +395,8 @@ dependencies = [
  "cortex-m",
  "cortex-m-rt",
  "simplelink-sys",
+ "sniff-ble",
+ "sniff-radio",
 ]
 
 [[package]]
@@ -413,11 +411,9 @@ dependencies = [
 name = "sniff-app"
 version = "0.1.0"
 dependencies = [
- "simplelink-rf",
- "simplelink-rt",
- "simplelink-sys",
  "sniff-ble",
  "sniff-proto",
+ "sniff-radio",
 ]
 
 [[package]]
@@ -431,6 +427,10 @@ dependencies = [
  "postcard",
  "serde",
 ]
+
+[[package]]
+name = "sniff-radio"
+version = "0.1.0"
 
 [[package]]
 name = "syn"

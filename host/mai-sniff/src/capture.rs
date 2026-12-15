@@ -21,14 +21,17 @@ use sniff_host::board::Dongle;
 use sniff_host::device::Device;
 use sniff_host::pcap::{self, linktype};
 use sniff_proto::{
-    BleCrypt, BleDirection, BlePacket, BlePhy, BleRx, BleRxPhy, BleTarget, DeviceMessage,
+    Antenna, BleCrypt, BleDirection, BlePacket, BlePhy, BleRx, BleRxPhy, BleTarget, DeviceMessage,
     Ieee802154Packet, Ieee802154Rx, Stats,
 };
 
 use crate::wpan;
-use crate::{parse_address, parse_adv_kind, parse_identity, parse_key, parse_u32};
+use crate::{
+    check_antenna, parse_address, parse_adv_kind, parse_antenna, parse_identity, parse_key,
+    parse_u32,
+};
 
-/// Where the output goes; shared by both protocols.
+/// Options of both protocols.
 #[derive(Args)]
 pub struct Output {
     /// Write pcapng to this file, or `-` for stdout (for `wireshark -k -i -`).
@@ -42,6 +45,11 @@ pub struct Output {
     /// followed connection.
     #[arg(long, allow_hyphen_values = true)]
     min_rssi: Option<i8>,
+    /// Antenna to receive with, on boards that can switch (XIAO MG24):
+    /// `onboard`, part of the board, or `external`, on its connector.
+    /// Onboard by default.
+    #[arg(long, value_parser = parse_antenna)]
+    antenna: Option<Antenna>,
     /// Don't print packets.
     #[arg(short, long)]
     quiet: bool,
@@ -166,6 +174,7 @@ impl BleArgs {
             ltk: self.ltk,
             bad_crc: self.output.bad_crc,
             min_rssi_dbm: self.output.min_rssi.unwrap_or(i8::MIN),
+            antenna: self.output.antenna,
             ..BleRx::advertising(0, BlePhy::Le1M)
         };
         set_ble_filters(&mut rx, &self.addresses, &self.types)?;
@@ -248,7 +257,7 @@ pub enum Target {
 impl Target {
     /// Human-readable capture settings, also the pcapng interface description.
     pub fn describe(&self) -> String {
-        match self {
+        let mut out = match self {
             Target::Ble(rx) => format!(
                 "BLE {}, {:?}, access address 0x{:08x}, CRC init 0x{:06x}{}{}{}",
                 if let Some(target) = rx.target {
@@ -299,6 +308,20 @@ impl Target {
                 ieee802154_frequency_mhz(rx.channel),
                 describe_filters(rx.bad_fcs, rx.min_rssi_dbm, None).replace("CRC", "FCS"),
             ),
+        };
+        out.push_str(match self.antenna() {
+            Some(Antenna::Onboard) => ", onboard antenna",
+            Some(Antenna::External) => ", external antenna",
+            None => "",
+        });
+        out
+    }
+
+    /// The antenna asked for.
+    pub fn antenna(&self) -> Option<Antenna> {
+        match self {
+            Target::Ble(rx) => rx.antenna,
+            Target::Ieee802154(rx) => rx.antenna,
         }
     }
 
@@ -425,6 +448,7 @@ pub fn ieee802154(dongle: &Dongle, args: &Ieee802154Args) -> Result<()> {
         &Target::Ieee802154(Ieee802154Rx {
             bad_fcs: args.output.bad_crc,
             min_rssi_dbm: args.output.min_rssi.unwrap_or(i8::MIN),
+            antenna: args.output.antenna,
             ..Ieee802154Rx::new(args.channel)
         }),
         &args.output,
@@ -432,6 +456,7 @@ pub fn ieee802154(dongle: &Dongle, args: &Ieee802154Args) -> Result<()> {
 }
 
 fn run(dongle: &Dongle, target: &Target, args: &Output) -> Result<()> {
+    check_antenna(dongle.board, target.antenna())?;
     let stop = stop_signal()?;
     let (mut device, _hello) = Device::open(dongle)
         .with_context(|| format!("talking to the firmware on {}", dongle.path.display()))?;

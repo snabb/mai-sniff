@@ -1,0 +1,15 @@
+[package]
+name = "silabs-rt"
+description = "Runtime glue for Silicon Labs EFR32 chips: start-up, the host UART, AES on RADIOAES, chip identification and fault handlers"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/snabb/mai-sniff"
+publish = false
+
+[dependencies]
+silabs-sys = { path = "../silabs-sys" }
+sniff-ble = { path = "../../../crates/sniff-ble" }
+sniff-radio = { path = "../sniff-radio" }
+cortex-m = { version = "0.7.10", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7.7"

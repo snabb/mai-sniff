@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["chips/cc2674p10", "boards/slzb-07p10"]
+members = ["boards/slzb-07p10"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,7 +10,6 @@ repository = "https://github.com/snabb/mai-sniff"
 publish = false
 
 [workspace.dependencies]
-cc2674p10 = { path = "chips/cc2674p10" }
 simplelink-sys = { path = "../../shared/simplelink-sys", features = ["cc13x4_cc26x4"] }
 simplelink-rf = { path = "../../shared/simplelink-rf" }
 simplelink-rt = { path = "../../shared/simplelink-rt" }

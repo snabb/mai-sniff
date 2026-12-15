@@ -6,34 +6,11 @@
 use core::ptr::{addr_of, read_volatile};
 
 use simplelink_sys as sys;
+use sniff_radio::{Ieee802154Config, Ieee802154Packet};
 
 const FCS_LEN: usize = 2;
 /// Appended after the FCS: RSSI, correlation/CRC byte, 4-byte timestamp.
 const TRAILER_LEN: usize = 1 + 1 + 4;
-
-/// What to receive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Ieee802154Config {
-    /// Channel, 11 to 26.
-    pub channel: u8,
-}
-
-/// A received frame.
-#[derive(Debug)]
-pub struct Ieee802154Packet<'a> {
-    /// Frame start, in nanoseconds on [`crate::Radio::now_ns`]'s clock.
-    pub timestamp_ns: u64,
-    /// Channel.
-    pub channel: u8,
-    /// Signal strength in dBm.
-    pub rssi_dbm: i8,
-    /// Whether the FCS matched.
-    pub fcs_ok: bool,
-    /// Correlation value of the received symbols, 0 to 63.
-    pub correlation: u8,
-    /// PSDU: MAC header, payload and the 2-byte FCS.
-    pub psdu: &'a [u8],
-}
 
 pub(crate) struct Commands {
     pub(crate) cmd: sys::rfc_CMD_IEEE_RX_t,

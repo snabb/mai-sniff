@@ -1,6 +1,6 @@
 [package]
 name = "simplelink-rt"
-description = "Runtime glue for SimpleLink chips: polled debug UART, fault and panic output"
+description = "Runtime glue for SimpleLink chips: start-up, the host UART, AES, polled debug output and fault handlers"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -9,5 +9,7 @@ publish = false
 
 [dependencies]
 simplelink-sys = { path = "../simplelink-sys" }
+sniff-ble = { path = "../../../crates/sniff-ble" }
+sniff-radio = { path = "../sniff-radio" }
 cortex-m = { version = "0.7.10", features = ["critical-section-single-core"] }
 cortex-m-rt = "0.7.7"

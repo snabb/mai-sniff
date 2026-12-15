@@ -1,6 +1,6 @@
 [package]
 name = "sniff-host"
-description = "Host-side support for mai-sniff: ROM bootloader flashing and the device link"
+description = "Host-side support for mai-sniff: bootloader flashing and the device link"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,3 +15,6 @@ ihex.workspace = true
 object.workspace = true
 serialport.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpiocdev.workspace = true

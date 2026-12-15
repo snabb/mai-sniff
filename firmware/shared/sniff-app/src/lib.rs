@@ -5,13 +5,9 @@
 
 #![no_std]
 
-use core::ffi::c_void;
-
-use simplelink_rf as rf;
-use simplelink_sys as sys;
 use sniff_ble::{
     Address, AdvFilter, AdvPacket, AdvPdu, AdvPduType, Advertisers, AuxPhy, Connection, Crypt,
-    Decision, Direction, Identity, IdentityMatch, Phy,
+    Crypto, Decision, Direction, Identity, IdentityMatch, Phy,
 };
 use sniff_proto::framing::{self, Framed};
 use sniff_proto::{
@@ -19,14 +15,12 @@ use sniff_proto::{
     EnergyScan, Hello, HostMessage, Ieee802154Packet, Ieee802154Rx, MAX_MESSAGE_LEN, PROTO_VERSION,
     Stats,
 };
+use sniff_radio::{self as rf, Link, Radio};
+
+pub use sniff_proto::Antenna;
 
 /// Within both the CP2102N's and the older CP2102's range.
 pub const BAUD: u32 = 921_600;
-
-unsafe extern "C" {
-    /// SysConfig-generated: `Power_init`, `GPIO_init`.
-    fn Board_init();
-}
 
 /// What the application needs to know about a board.
 pub struct Board {
@@ -36,14 +30,18 @@ pub struct Board {
     pub chip: &'static str,
     /// The board crate's version.
     pub firmware_version: &'static str,
-    /// SysConfig's index of the UART2 instance to the USB bridge.
-    pub uart: u8,
-    /// That UART's pins, for polled output before the driver takes over.
-    pub uart_pins: simplelink_rt::DebugUart,
-    /// SysConfig's BLE 1M mode and radio setup.
-    pub ble: rf::Setup,
-    /// SysConfig's IEEE 802.15.4 mode and radio setup.
-    pub ieee802154: rf::Setup,
+    /// Connects the radio to an antenna, on boards with a switch between
+    /// an onboard and an external one.
+    pub select_antenna: Option<fn(Antenna)>,
+}
+
+impl Board {
+    /// Connect the radio to `antenna`, by default the onboard one.
+    fn select_antenna(&self, antenna: Option<Antenna>) {
+        if let Some(select) = self.select_antenna {
+            select(antenna.unwrap_or(Antenna::Onboard));
+        }
+    }
 }
 
 const STATS_INTERVAL_NS: u64 = 1_000_000_000;
@@ -61,53 +59,6 @@ const UART_READ_INTERVAL_NS: u64 = 1_000_000;
 /// A framed message.
 type Frame = [u8; MAX_MESSAGE_LEN + framing::OVERHEAD];
 
-struct Uart(sys::UART2_Handle);
-
-impl Uart {
-    fn open(index: u8) -> Self {
-        let mut params = sys::UART2_Params::default();
-        // SAFETY: plain C calls; `params` outlives `UART2_open`, which copies it.
-        let handle = unsafe {
-            sys::UART2_Params_init(&mut params);
-            params.baudRate = BAUD;
-            // The main loop polls, so reads must not block.
-            params.readMode = sys::UART2_Mode_NONBLOCKING;
-            params.writeMode = sys::UART2_Mode_NONBLOCKING;
-            params.readReturnMode = sys::UART2_ReadReturnMode_PARTIAL;
-            sys::UART2_open(index, &mut params)
-        };
-        assert!(!handle.is_null(), "UART2_open failed");
-        Self(handle)
-    }
-
-    /// Waits only while the driver's TX ring is full.
-    fn write(&mut self, mut bytes: &[u8]) {
-        while !bytes.is_empty() {
-            let mut n = 0;
-            // SAFETY: non-blocking mode copies into the driver's ring buffer
-            // before returning.
-            unsafe {
-                sys::UART2_write(self.0, bytes.as_ptr().cast::<c_void>(), bytes.len(), &mut n);
-            }
-            bytes = &bytes[n.min(bytes.len())..];
-        }
-    }
-
-    /// Whatever has arrived, possibly nothing.
-    fn read(&mut self, buf: &mut [u8]) -> usize {
-        let mut n = 0;
-        // SAFETY: non-blocking mode copies out of the driver's ring buffer
-        // before returning.
-        let status = unsafe {
-            sys::UART2_read(self.0, buf.as_mut_ptr().cast::<c_void>(), buf.len(), &mut n)
-        };
-        // An error (framing, overrun, nothing to read) still reports the
-        // bytes read before it.
-        let _ = status;
-        n
-    }
-}
-
 /// Frame `message` into `frame`, returning its length.
 fn encode(message: &DeviceMessage, frame: &mut Frame) -> usize {
     let mut payload = [0u8; MAX_MESSAGE_LEN];
@@ -115,10 +66,10 @@ fn encode(message: &DeviceMessage, frame: &mut Frame) -> usize {
     framing::frame(payload, frame).expect("frame fits")
 }
 
-fn send(uart: &mut Uart, message: &DeviceMessage) {
+fn send(link: &mut impl Link, message: &DeviceMessage) {
     let mut frame = [0u8; MAX_MESSAGE_LEN + framing::OVERHEAD];
     let len = encode(message, &mut frame);
-    uart.write(&frame[..len]);
+    link.write(&frame[..len]);
 }
 
 /// The first frame in `buf`, if complete: its message if it decodes, and
@@ -144,7 +95,7 @@ const LATE_NS: u64 = 500_000;
 
 /// Capture state beyond the radio's.
 #[derive(Default)]
-struct Capture {
+struct Capture<C> {
     /// Follow AuxPtr fields of received advertising PDUs.
     follow_aux: bool,
     /// Follow connections set up by CONNECT_IND or AUX_CONNECT_REQ.
@@ -171,6 +122,7 @@ struct Capture {
     filter: Option<AdvFilter>,
     /// Packets left out.
     filtered: u32,
+    crypto: C,
 }
 
 /// Where a packet's decrypted PDU and CRC go: the longest PDU, CTEInfo and
@@ -199,46 +151,6 @@ impl Seen {
             window,
             decrypted: None,
         }
-    }
-}
-
-/// AES on the crypto engine; the main loop is its only user.
-struct CryptoEngine;
-
-impl sniff_ble::Aes128 for CryptoEngine {
-    fn encrypt(&mut self, key: &[u8; 16], block: &mut [u8; 16]) {
-        // SAFETY: the pointers are valid for 16 bytes; one caller context.
-        let status = unsafe { sys::simplelink_aes128_encrypt(key.as_ptr(), block.as_mut_ptr()) };
-        assert_eq!(status, 0, "AES engine error");
-    }
-}
-
-impl sniff_ble::Ccm for CryptoEngine {
-    fn decrypt(
-        &mut self,
-        key: &[u8; 16],
-        nonce: &[u8; 13],
-        aad: u8,
-        ciphertext: &[u8],
-        mic: &[u8; 4],
-        plaintext: &mut [u8],
-    ) -> bool {
-        assert_eq!(ciphertext.len(), plaintext.len());
-        // SAFETY: the pointers are valid for their lengths; one caller
-        // context.
-        let status = unsafe {
-            sys::simplelink_aes128_ccm_decrypt(
-                key.as_ptr(),
-                nonce.as_ptr(),
-                aad,
-                ciphertext.as_ptr(),
-                ciphertext.len(),
-                mic.as_ptr(),
-                plaintext.as_mut_ptr(),
-            )
-        };
-        assert!(status >= 0, "AES engine error");
-        status == 1
     }
 }
 
@@ -309,22 +221,32 @@ impl Chase {
         }
     }
 
-    fn is_target(&mut self, address: &Address) -> bool {
-        self.target.matches(&mut CryptoEngine, address)
+    fn is_target(&mut self, crypto: &mut impl Crypto, address: &Address) -> bool {
+        self.target.matches(crypto, address)
     }
 
     fn next(channel: u8) -> u8 {
         if channel == 39 { 37 } else { channel + 1 }
     }
 
-    fn on_packet(&mut self, p: &rf::BlePacket, pdu: &[u8], phy: Phy, end_ns: u64) {
+    fn on_packet(
+        &mut self,
+        crypto: &mut impl Crypto,
+        p: &rf::BlePacket,
+        pdu: &[u8],
+        phy: Phy,
+        end_ns: u64,
+    ) {
         if !p.crc_ok || p.channel < 37 {
             return;
         }
         let Some(adv) = AdvPdu::parse(pdu) else {
             return;
         };
-        if !adv.adv_address().is_some_and(|a| self.is_target(&a)) {
+        if !adv
+            .adv_address()
+            .is_some_and(|a| self.is_target(crypto, &a))
+        {
             return;
         }
         let t = p.timestamp_ns;
@@ -370,13 +292,13 @@ impl Chase {
     /// Whether the AuxPtr of extended advertising PDU `pdu` may lead to the
     /// target: its AdvA says, or else its set, once the target's are known.
     /// Others' auxiliary packets would take the radio off the primary channel.
-    fn wants_aux(&mut self, pdu: &[u8]) -> bool {
+    fn wants_aux(&mut self, crypto: &mut impl Crypto, pdu: &[u8]) -> bool {
         let Some(ext) = AdvPdu::parse(pdu).and_then(|adv| adv.extended()) else {
             return false;
         };
         let set = ext.header.adi.map(|adi| 1u16 << (adi >> 12));
         match ext.header.adv_a {
-            Some(a) if self.is_target(&a) => {
+            Some(a) if self.is_target(crypto, &a) => {
                 self.sets |= set.unwrap_or(0);
                 true
             }
@@ -387,7 +309,7 @@ impl Chase {
 
     /// Move on to the next channel; right after the target was heard, expect
     /// it there within two gaps.
-    fn advance(&mut self, radio: &mut rf::Radio) {
+    fn advance(&mut self, radio: &mut impl Radio) {
         if !radio.advance_ring() {
             return;
         }
@@ -406,7 +328,7 @@ impl Chase {
 
     /// Take the radio's word for the channel when it differs from what the
     /// triggers sent should have made it: one may have been lost.
-    fn resync(&mut self, radio: &mut rf::Radio, now: u64) {
+    fn resync(&mut self, radio: &mut impl Radio, now: u64) {
         if let Some(channel) = radio.ring_channel()
             && channel != self.channel
             && now.saturating_sub(self.advanced_ns) > 1_000_000
@@ -430,7 +352,7 @@ fn air(p: &rf::BlePacket, pdu: &[u8]) -> (Phy, u64) {
     )
 }
 
-impl Capture {
+impl<C: Crypto> Capture<C> {
     /// Account for `p`, decrypting it into `decrypted`. May start following
     /// a connection.
     fn on_packet(&mut self, p: &rf::BlePacket, decrypted: &mut [u8; DECRYPTED_LEN]) -> Seen {
@@ -450,7 +372,7 @@ impl Capture {
                 end_ns,
                 &mut buf[..pdu_len],
                 p.crc_ok,
-                &mut CryptoEngine,
+                &mut self.crypto,
             );
             let direction = match direction {
                 Direction::Unknown => BleDirection::Unknown,
@@ -480,7 +402,7 @@ impl Capture {
             && self
                 .chase
                 .as_mut()
-                .is_none_or(|chase| p.crc_ok && chase.wants_aux(pdu));
+                .is_none_or(|chase| p.crc_ok && chase.wants_aux(&mut self.crypto, pdu));
         let window = if self.follow_aux && wanted {
             aux_window(p, self.follow_connections)
         } else {
@@ -488,7 +410,7 @@ impl Capture {
         };
         if let Some(chase) = &mut self.chase {
             let (phy, end_ns) = air(p, pdu);
-            chase.on_packet(p, pdu, phy, end_ns);
+            chase.on_packet(&mut self.crypto, p, pdu, phy, end_ns);
         }
         if self.follow_connections && p.crc_ok {
             self.watch_connections(p, pdu, decision.keep);
@@ -508,7 +430,7 @@ impl Capture {
         };
         let (phy, _) = air(p, pdu);
         let decision = filter.decide(
-            &mut CryptoEngine,
+            &mut self.crypto,
             &AdvPacket {
                 pdu,
                 crc_ok: p.crc_ok,
@@ -537,11 +459,11 @@ impl Capture {
             return;
         };
         self.advertisers.note(&adv);
-        let Some(request) = adv.connect_ind().filter(|_| kept) else {
+        let Some(request) = adv.connect_ind().filter(|r| kept && r.ll.timing_valid()) else {
             return;
         };
         if let Some(chase) = &mut self.chase
-            && !chase.is_target(&request.adv_a)
+            && !chase.is_target(&mut self.crypto, &request.adv_a)
         {
             return;
         }
@@ -564,7 +486,7 @@ impl Capture {
 
     /// Move to the next primary advertising channel when the dwell time is
     /// up, unless AuxPtr or a connection is being followed.
-    fn hop(&mut self, radio: &mut rf::Radio) {
+    fn hop(&mut self, radio: &mut impl Radio) {
         let Some(hop) = &mut self.hop else {
             return;
         };
@@ -585,7 +507,7 @@ impl Capture {
 
     /// Move on after the target was heard, or was not heard in time; back
     /// to [`Chase::FIRST`] after a pause.
-    fn chase(&mut self, radio: &mut rf::Radio) {
+    fn chase(&mut self, radio: &mut impl Radio) {
         let Some(chase) = &mut self.chase else {
             return;
         };
@@ -618,7 +540,7 @@ impl Capture {
 
     /// Keep the radio's window queue filled with the followed connection's
     /// next events, and stop following once it is over.
-    fn follow(&mut self, radio: &mut rf::Radio) {
+    fn follow<R: Radio>(&mut self, radio: &mut R) {
         let Some(c) = &mut self.connection else {
             return;
         };
@@ -633,7 +555,7 @@ impl Capture {
         }
         // Bounded: after a long stall the supervision timeout ends it anyway.
         for _ in 0..16 {
-            if radio.pending_windows() == rf::Radio::MAX_WINDOWS {
+            if radio.pending_windows() == R::MAX_WINDOWS {
                 break;
             }
             let e = c.next_event();
@@ -656,11 +578,11 @@ impl Capture {
     }
 }
 
-fn handle(
+fn handle<C: Crypto + Default>(
     board: &Board,
-    uart: &mut Uart,
-    radio: &mut rf::Radio,
-    capture: &mut Capture,
+    link: &mut impl Link,
+    radio: &mut impl Radio,
+    capture: &mut Capture<C>,
     message: HostMessage,
 ) {
     if !matches!(message, HostMessage::GetHello) {
@@ -694,8 +616,14 @@ fn handle(
             next_ns: radio.now_ns() + dwell_ns,
         });
     }
+    match &message {
+        HostMessage::StartBle(BleRx { antenna, .. })
+        | HostMessage::StartIeee802154(Ieee802154Rx { antenna, .. })
+        | HostMessage::EnergyScan(EnergyScan { antenna, .. }) => board.select_antenna(*antenna),
+        HostMessage::GetHello | HostMessage::Stop => {}
+    }
     match message {
-        HostMessage::GetHello => send(uart, &hello(board)),
+        HostMessage::GetHello => send(link, &hello(board)),
         HostMessage::StartBle(rx) => radio.start(&rf::Config::Ble(rf::BleConfig {
             channel: rx.channel,
             phy: match rx.phy {
@@ -726,7 +654,7 @@ fn handle(
                 None
             };
             send(
-                uart,
+                link,
                 &DeviceMessage::Energy(Energy {
                     channel: scan.channel,
                     max_rssi_dbm,
@@ -835,43 +763,33 @@ fn hello(board: &Board) -> DeviceMessage<'static> {
     })
 }
 
-/// Run the firmware on `board`.
-///
-/// # Safety
-///
-/// Call once, first thing from the board's entry point. `board.ble` and
-/// `board.ieee802154` must point at the board's SysConfig radio statics (as
-/// [`rf::Radio::new`] requires), `ble` at a `CMD_BLE5_RADIO_SETUP`.
-/// `board.uart_pins` must meet [`simplelink_rt::debug_init`]'s contract.
-pub unsafe fn run(board: &Board) -> ! {
-    // SAFETY: per the contract of `run`; interrupts are not enabled yet.
-    unsafe { simplelink_rt::debug_init(board.uart_pins) };
-    // Last early-UART line: Board_init's GPIO_init takes the TX pin back.
-    simplelink_rt::debug_write(b"\r\nboot\r\n");
-    // SAFETY: once, before anything else uses the drivers.
-    unsafe {
-        Board_init();
-        sys::NoRTOS_start();
-    }
-    simplelink_rt::debug_release();
-    let mut uart = Uart::open(board.uart);
+/// Run the firmware on `board`, talking to the host over `link`. The
+/// board's platform must be initialised.
+pub fn run(
+    board: &Board,
+    mut link: impl Link,
+    mut radio: impl Radio,
+    crypto: impl Crypto + Default,
+) -> ! {
     // Plain text first, readable on a terminal while bringing a board up.
-    uart.write(b"\r\nmai-sniff ");
-    uart.write(board.firmware_version.as_bytes());
-    uart.write(b" on ");
-    uart.write(board.name.as_bytes());
-    uart.write(b"\r\n");
-    send(&mut uart, &hello(board));
+    link.write(b"\r\nmai-sniff ");
+    link.write(board.firmware_version.as_bytes());
+    link.write(b" on ");
+    link.write(board.name.as_bytes());
+    link.write(b"\r\n");
+    send(&mut link, &hello(board));
+    board.select_antenna(None);
 
-    // SAFETY: per the contract of `run`; after Board_init.
-    let mut radio = unsafe { rf::Radio::new(board.ble, board.ieee802154) };
     let mut next_stats = 0;
-    let mut capture = Capture::default();
+    let mut capture = Capture {
+        crypto,
+        ..Capture::default()
+    };
     let mut frame = [0u8; MAX_MESSAGE_LEN + framing::OVERHEAD];
     let mut decrypted = [0u8; DECRYPTED_LEN];
 
-    // A polling loop rather than sleeping: the dongle is USB powered, and the
-    // TI drivers offer no race-free way to wait for "UART or radio".
+    // A polling loop rather than sleeping: the dongle is USB powered, and
+    // the TI drivers offer no race-free way to wait for "UART or radio".
     let mut rx = [0u8; MAX_MESSAGE_LEN + framing::OVERHEAD];
     let mut len = 0;
     let mut next_read = 0;
@@ -881,10 +799,10 @@ pub unsafe fn run(board: &Board) -> ! {
             if len == rx.len() {
                 len = 0;
             }
-            len += uart.read(&mut rx[len..]);
+            len += link.read(&mut rx[len..]);
             while let Some((message, consumed)) = next_message(&rx[..len]) {
                 if let Some(message) = message {
-                    handle(board, &mut uart, &mut radio, &mut capture, message);
+                    handle(board, &mut link, &mut radio, &mut capture, message);
                 }
                 rx.copy_within(consumed..len, 0);
                 len -= consumed;
@@ -926,7 +844,7 @@ pub unsafe fn run(board: &Board) -> ! {
             if let Some(window) = window {
                 radio.listen_ble(&window);
             }
-            uart.write(&frame[..len]);
+            link.write(&frame[..len]);
         }
 
         // Also keeps the radio timer extension current.
@@ -934,7 +852,7 @@ pub unsafe fn run(board: &Board) -> ! {
         if radio.is_running() && now >= next_stats {
             let c = radio.counters();
             send(
-                &mut uart,
+                &mut link,
                 &DeviceMessage::Stats(Stats {
                     crc_ok: c.crc_ok,
                     crc_bad: c.crc_bad,

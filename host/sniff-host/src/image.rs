@@ -79,11 +79,7 @@ impl FlashImage {
     pub fn load(path: &Path, family: Family, flash_size: u32) -> Result<Self, Error> {
         let data = std::fs::read(path)?;
         let mut image = Self::erased(family, flash_size);
-        if data.starts_with(b"\x7fELF") {
-            image.add_elf(&data)?;
-        } else if data.first() == Some(&b':') {
-            image.add_hex(&data)?;
-        } else {
+        if !for_each_chunk(&data, &mut |address, bytes| image.place(address, bytes))? {
             image.place(0, &data)?;
         }
         Ok(image)
@@ -110,59 +106,6 @@ impl FlashImage {
         region.bytes[start..end].copy_from_slice(data);
         for used in &mut region.used[start / sector..end.div_ceil(sector)] {
             *used = true;
-        }
-        Ok(())
-    }
-
-    /// Loadable segments with file contents, at their load (physical)
-    /// addresses, so `.data` initialisers land in flash rather than RAM.
-    fn add_elf(&mut self, data: &[u8]) -> Result<(), Error> {
-        let elf =
-            ElfFile32::<object::Endianness>::parse(data).map_err(|e| Error::Elf(e.to_string()))?;
-        let endian = elf.endian();
-        for header in elf.elf_program_headers() {
-            if header.p_type(endian) != PT_LOAD || header.p_filesz(endian) == 0 {
-                continue;
-            }
-            let bytes = header
-                .data(endian, data)
-                .map_err(|()| Error::Elf("segment data out of bounds".into()))?;
-            self.place(u64::from(header.p_paddr(endian)), bytes)?;
-        }
-        Ok(())
-    }
-
-    fn add_hex(&mut self, data: &[u8]) -> Result<(), Error> {
-        let text = std::str::from_utf8(data).map_err(|e| Error::Hex(e.to_string()))?;
-        // ihex skips empty lines only; whitespace after the EOF record is
-        // harmless.
-        let text = text.trim_end();
-        let mut base: u64 = 0;
-        let mut ended = false;
-        // A file cut short or two files concatenated would otherwise pass:
-        // the missing bytes read as erased flash, and sector CRCs check the
-        // image as built.
-        let options = ihex::ReaderOptions {
-            stop_after_first_error: true,
-            stop_after_eof: false,
-        };
-        for record in ihex::Reader::new_with_options(text, options) {
-            let record = record.map_err(|e| Error::Hex(e.to_string()))?;
-            if ended {
-                return Err(Error::Hex("records after the end-of-file record".into()));
-            }
-            match record {
-                ihex::Record::Data { offset, value } => {
-                    self.place(base + u64::from(offset), &value)?;
-                }
-                ihex::Record::ExtendedLinearAddress(upper) => base = u64::from(upper) << 16,
-                ihex::Record::ExtendedSegmentAddress(segment) => base = u64::from(segment) << 4,
-                ihex::Record::EndOfFile => ended = true,
-                ihex::Record::StartLinearAddress(_) | ihex::Record::StartSegmentAddress { .. } => {}
-            }
-        }
-        if !ended {
-            return Err(Error::Hex("no end-of-file record: truncated?".into()));
         }
         Ok(())
     }
@@ -257,9 +200,86 @@ impl FlashImage {
     }
 }
 
+/// Where [`for_each_chunk`] puts each stretch of data: its address and
+/// bytes.
+pub(crate) type Place<'a> = dyn FnMut(u64, &[u8]) -> Result<(), Error> + 'a;
+
+/// Hand each stretch of data in `data` to `place` if it is an ELF (by its
+/// magic) or Intel HEX (by a leading `:`) file. Returns `false`, placing
+/// nothing, for any other content.
+pub(crate) fn for_each_chunk(data: &[u8], place: &mut Place<'_>) -> Result<bool, Error> {
+    if data.starts_with(b"\x7fELF") {
+        add_elf(data, place)?;
+    } else if data.first() == Some(&b':') {
+        add_hex(data, place)?;
+    } else {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// Loadable segments with file contents, at their load (physical)
+/// addresses, so `.data` initialisers land in flash rather than RAM.
+fn add_elf(data: &[u8], place: &mut Place<'_>) -> Result<(), Error> {
+    let elf =
+        ElfFile32::<object::Endianness>::parse(data).map_err(|e| Error::Elf(e.to_string()))?;
+    let endian = elf.endian();
+    for header in elf.elf_program_headers() {
+        if header.p_type(endian) != PT_LOAD || header.p_filesz(endian) == 0 {
+            continue;
+        }
+        let bytes = header
+            .data(endian, data)
+            .map_err(|()| Error::Elf("segment data out of bounds".into()))?;
+        place(u64::from(header.p_paddr(endian)), bytes)?;
+    }
+    Ok(())
+}
+
+fn add_hex(data: &[u8], place: &mut Place<'_>) -> Result<(), Error> {
+    let text = std::str::from_utf8(data).map_err(|e| Error::Hex(e.to_string()))?;
+    // ihex skips empty lines only; whitespace after the EOF record is
+    // harmless.
+    let text = text.trim_end();
+    let mut base: u64 = 0;
+    let mut ended = false;
+    // A file cut short or two files concatenated would otherwise pass:
+    // the missing bytes read as erased flash, and sector CRCs check the
+    // image as built.
+    let options = ihex::ReaderOptions {
+        stop_after_first_error: true,
+        stop_after_eof: false,
+    };
+    for record in ihex::Reader::new_with_options(text, options) {
+        let record = record.map_err(|e| Error::Hex(e.to_string()))?;
+        if ended {
+            return Err(Error::Hex("records after the end-of-file record".into()));
+        }
+        match record {
+            ihex::Record::Data { offset, value } => {
+                place(base + u64::from(offset), &value)?;
+            }
+            ihex::Record::ExtendedLinearAddress(upper) => base = u64::from(upper) << 16,
+            ihex::Record::ExtendedSegmentAddress(segment) => base = u64::from(segment) << 4,
+            ihex::Record::EndOfFile => ended = true,
+            ihex::Record::StartLinearAddress(_) | ihex::Record::StartSegmentAddress { .. } => {}
+        }
+    }
+    if !ended {
+        return Err(Error::Hex("no end-of-file record: truncated?".into()));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl FlashImage {
+        fn add_hex(&mut self, data: &[u8]) -> Result<(), Error> {
+            super::add_hex(data, &mut |address, bytes| self.place(address, bytes))
+        }
+    }
 
     const FLASH: u32 = 352 * 1024;
     const MB: u32 = 1024 * 1024;

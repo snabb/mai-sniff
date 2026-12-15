@@ -20,9 +20,12 @@ use core::ptr::{self, addr_of, addr_of_mut};
 use core::sync::atomic::{AtomicBool, Ordering, compiler_fence};
 
 use simplelink_sys as sys;
+use sniff_radio::Radio as _;
 
-pub use ble::{BleConfig, BlePacket, BlePhy, BleRxPhy, BleWindow};
-pub use ieee802154::{Ieee802154Config, Ieee802154Packet};
+pub use sniff_radio::{
+    BleConfig, BlePacket, BlePhy, BleRxPhy, BleWindow, Config, Counters, Ieee802154Config,
+    Ieee802154Packet, Packet,
+};
 
 /// Ring length. A burst arrives faster than one packet's UART time, so this
 /// absorbs bursts rather than sustained overload.
@@ -89,21 +92,10 @@ pub struct Setup {
     pub setup: *mut sys::RF_RadioSetup,
 }
 
-/// What to receive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Config {
-    /// Bluetooth LE.
-    Ble(BleConfig),
-    /// IEEE 802.15.4 (2.4 GHz O-QPSK).
-    Ieee802154(Ieee802154Config),
-}
-
-impl Config {
-    fn protocol(&self) -> Protocol {
-        match self {
-            Config::Ble(_) => Protocol::Ble,
-            Config::Ieee802154(_) => Protocol::Ieee802154,
-        }
+fn protocol(config: &Config) -> Protocol {
+    match config {
+        Config::Ble(_) => Protocol::Ble,
+        Config::Ieee802154(_) => Protocol::Ieee802154,
     }
 }
 
@@ -112,26 +104,6 @@ impl Config {
 enum Protocol {
     Ble,
     Ieee802154,
-}
-
-/// A received packet, borrowed from its queue entry.
-#[derive(Debug)]
-pub enum Packet<'a> {
-    /// Bluetooth LE.
-    Ble(BlePacket<'a>),
-    /// IEEE 802.15.4.
-    Ieee802154(Ieee802154Packet<'a>),
-}
-
-/// Receive counters since [`Radio::start`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Counters {
-    /// Packets with a good CRC.
-    pub crc_ok: u32,
-    /// Packets with a bad CRC.
-    pub crc_bad: u32,
-    /// Packets lost to a full queue.
-    pub dropped: u32,
 }
 
 /// The radio's 32-bit, 4 MHz timer extended to 64 bits.
@@ -248,170 +220,12 @@ impl Radio {
         }
     }
 
-    /// Now, in nanoseconds since an arbitrary point. Call at least every few
-    /// minutes so that timestamps extend correctly.
-    pub fn now_ns(&mut self) -> u64 {
-        self.clock.now() * NS_PER_RAT_TICK
-    }
-
-    /// Start receiving with `config`, replacing any running reception.
-    ///
-    /// # Panics
-    ///
-    /// If the driver refuses to open or to take the command.
-    pub fn start(&mut self, config: &Config) {
-        self.stop();
-        let handle = self.client(config.protocol());
-        let st = self.state;
-        // SAFETY: no command is running, so the radio CPU touches none of
-        // this until `RF_postCmd`.
-        unsafe {
-            let entries = addr_of_mut!((*st).entries).cast::<Entry>();
-            for i in 0..ENTRIES {
-                let entry = entries.add(i);
-                (*entry).next = entries.add((i + 1) % ENTRIES);
-                (*entry).status = sys::DATA_ENTRY_PENDING as u8;
-                (*entry).config = sys::DATA_ENTRY_TYPE_GEN as u8 | (LEN_PREFIX as u8) << 2;
-                (*entry).length = (size_of::<Entry>() - 8) as u16;
-            }
-            // A null last entry makes the ring circular.
-            (*st).queue = sys::dataQueue_t {
-                pCurrEntry: entries.cast(),
-                pLastEntry: ptr::null_mut(),
-            };
-            let queue = addr_of_mut!((*st).queue);
-            match config {
-                Config::Ble(c) => ble::prepare(&mut *addr_of_mut!((*st).ble), queue, c),
-                Config::Ieee802154(c) => {
-                    ieee802154::prepare(&mut *addr_of_mut!((*st).ieee802154), queue, c)
-                }
-            }
-        }
-        self.next = 0;
-        self.totals = Totals::default();
-        self.config = Some(*config);
-        self.post_continuous(handle);
-    }
-
-    /// Stop receiving. Queued packets are discarded.
-    pub fn stop(&mut self) {
-        self.cancel(0);
-    }
-
-    /// Queue `window` after any windows already queued. BLE's continuous
-    /// reception pauses meanwhile and resumes once the last one ends.
-    /// Packets keep arriving in order through [`Radio::next_packet`].
-    /// Returns `false`, changing nothing, unless BLE is being received,
-    /// fewer than [`Radio::MAX_WINDOWS`] windows are queued and `window` has
-    /// not ended.
-    pub fn listen_ble(&mut self, window: &BleWindow) -> bool {
-        let (Some(Config::Ble(_)), Some((handle, _))) = (self.config, self.running) else {
-            return false;
-        };
-        if self.pending_windows() == Self::MAX_WINDOWS || self.now_ns() >= window.end_ns {
-            return false;
-        }
-        if self.windows.len == 0 && !self.paused {
-            // Gracefully: an aborted packet would leave its entry half written.
-            self.cancel(sys::RF_ABORT_GRACEFULLY);
-        }
-        let slot = self.windows.push();
-        let st = self.state;
-        // SAFETY: the slot is not queued, so the radio CPU touches none of
-        // it until `RF_postCmd`.
-        unsafe {
-            ble::prepare_window(
-                &mut *addr_of_mut!((*st).ble),
-                slot,
-                addr_of_mut!((*st).queue),
-                window,
-                rat(window.start_ns.saturating_sub(RX_START_LEAD_NS)),
-                rat(window.end_ns),
-            );
-            self.post(handle, addr_of_mut!((*st).ble.windows[slot].cmd).cast());
-        }
-        true
-    }
-
-    /// Move BLE's continuous reception to `channel`, keeping the packets
-    /// already received. Returns `false`, changing nothing, unless BLE is
-    /// being received and no window is queued.
-    pub fn set_ble_channel(&mut self, channel: u8) -> bool {
-        let (Some(Config::Ble(config)), Some((handle, _))) = (self.config, self.running) else {
-            return false;
-        };
-        if config.ring || self.pending_windows() > 0 {
-            return false;
-        }
-        // Paused on a full queue, nothing runs; `resume` posts it later.
-        let paused = self.paused;
-        if !paused {
-            // Gracefully: an aborted packet would leave its entry half written.
-            self.cancel(sys::RF_ABORT_GRACEFULLY);
-        }
-        self.config = Some(Config::Ble(BleConfig { channel, ..config }));
-        // SAFETY: nothing is running, so the radio CPU does not read it.
-        unsafe { ble::set_channel(&mut *addr_of_mut!((*self.state).ble), channel) };
-        if !paused {
-            self.post_continuous(handle);
-        }
-        true
-    }
-
-    /// End the ring receiver running, so that the next one starts. Returns
-    /// `false` unless [`BleConfig::ring`] reception runs and the radio took
-    /// the trigger; one sent while the radio moves between receivers is
-    /// lost, so check [`Radio::ring_channel`] afterwards.
-    pub fn advance_ring(&mut self) -> bool {
-        let Some((handle, _)) = self.running else {
-            return false;
-        };
-        if !self.ring_running() {
-            return false;
-        }
-        // SAFETY: plain driver call on the current client.
-        unsafe { sys::RF_runDirectCmd(handle, ble::RING_ADVANCE) == sys::RF_StatCmdDoneSuccess }
-    }
-
-    /// The channel the ring listens on; `None` unless [`BleConfig::ring`]
-    /// reception runs, or while the radio moves between receivers.
-    pub fn ring_channel(&mut self) -> Option<u8> {
-        if !self.ring_running() {
-            return None;
-        }
-        // SAFETY: `STATE` is the radio's static state.
-        unsafe { ble::ring_channel(addr_of!((*self.state).ble)) }
-    }
-
     /// Whether the ring, rather than windows, has the radio.
     fn ring_running(&mut self) -> bool {
         matches!(self.config, Some(Config::Ble(BleConfig { ring: true, .. })))
             && self.running.is_some()
             && !self.paused
             && self.pending_windows() == 0
-    }
-
-    /// Windows [`Radio::listen_ble`] may queue at once.
-    pub const MAX_WINDOWS: usize = ble::WINDOWS;
-
-    /// Windows queued and not yet ended.
-    pub fn pending_windows(&mut self) -> usize {
-        while self.windows.len > 0 {
-            // SAFETY: the radio CPU writes the status.
-            let status = unsafe {
-                ptr::read_volatile(addr_of!(
-                    (*self.state).ble.windows[self.windows.first].cmd.status
-                ))
-            };
-            if status & STATUS_FINISHED == 0 {
-                break;
-            }
-            self.windows.pop();
-            if self.windows.len == 0 {
-                self.paused = true;
-            }
-        }
-        self.windows.len
     }
 
     /// End all commands with `RF_flushCmd` `mode` and wait for them.
@@ -461,108 +275,6 @@ impl Radio {
                 || (0..ble::RING.len()).any(|i| busy(addr_of!((*ble).ring[i].cmd.status)))
                 || busy(addr_of!((*st).ieee802154.cmd.status))
         }
-    }
-
-    /// Measure the strongest signal on 802.15.4 `channel` (11 to 26) over
-    /// `duration_us`, blocking meanwhile. Stops any reception first. `None`
-    /// if the radio refused the command.
-    pub fn energy_scan(&mut self, channel: u8, duration_us: u32) -> Option<i8> {
-        self.stop();
-        self.config = None;
-        let handle = self.client(Protocol::Ieee802154);
-        let st = self.state;
-        // SAFETY: nothing is running; `RF_runCmd` returns once the radio CPU
-        // is done with the command.
-        unsafe {
-            ieee802154::prepare_ed(
-                &mut *addr_of_mut!((*st).ieee802154),
-                channel,
-                duration_us.saturating_mul((RAT_HZ / 1_000_000) as u32),
-            );
-            let cmd = addr_of_mut!((*st).ieee802154.ed);
-            sys::RF_runCmd(handle, cmd.cast(), sys::RF_PriorityNormal, None, 0);
-            (ptr::read_volatile(addr_of!((*cmd).status)) == sys::IEEE_DONE_OK as u16)
-                .then(|| ptr::read_volatile(addr_of!((*cmd).maxRssi)))
-        }
-    }
-
-    /// Whether a reception is running.
-    pub fn is_running(&self) -> bool {
-        self.running.is_some()
-    }
-
-    /// The configuration of the last [`Radio::start`].
-    pub fn config(&self) -> Option<&Config> {
-        self.config.as_ref()
-    }
-
-    /// Hand the oldest received packet to `f` and free its entry.
-    pub fn next_packet<R>(&mut self, f: impl FnOnce(&Packet<'_>) -> R) -> Option<R> {
-        self.running?;
-        let config = self.config?;
-        let mut f = Some(f);
-        loop {
-            let entry = self.entry(self.next);
-            // SAFETY: status is written by the radio CPU.
-            let status = unsafe { ptr::read_volatile(addr_of!((*entry).status)) };
-            if status != sys::DATA_ENTRY_FINISHED as u8 {
-                self.resume();
-                return None;
-            }
-            // The radio CPU leaves a finished entry alone until it is pending
-            // again; order the data reads after the status read.
-            compiler_fence(Ordering::Acquire);
-            // SAFETY: as above.
-            let data = unsafe { &*addr_of!((*entry).data) };
-            let element = element(data);
-            let packet = match config {
-                Config::Ble(_) => element.and_then(ble::parse).map(|(p, ts)| {
-                    Packet::Ble(BlePacket {
-                        timestamp_ns: self.clock.extend_ns(ts),
-                        ..p
-                    })
-                }),
-                Config::Ieee802154(c) => element.and_then(ieee802154::parse).map(|(p, ts)| {
-                    Packet::Ieee802154(Ieee802154Packet {
-                        timestamp_ns: self.clock.extend_ns(ts),
-                        channel: c.channel,
-                        ..p
-                    })
-                }),
-            };
-            let result = packet.map(|p| f.take().expect("called once")(&p));
-            compiler_fence(Ordering::Release);
-            // SAFETY: hands the entry back to the radio CPU.
-            unsafe {
-                ptr::write_volatile(addr_of_mut!((*entry).status), sys::DATA_ENTRY_PENDING as u8)
-            };
-            self.next = (self.next + 1) % ENTRIES;
-            self.resume();
-            // A malformed entry is skipped rather than ending the drain.
-            if result.is_some() {
-                return result;
-            }
-        }
-    }
-
-    /// Counters since [`Radio::start`]. Call often: the radio's own
-    /// counters are 8 or 16 bits wide and wrap.
-    pub fn counters(&mut self) -> Counters {
-        if self.running.is_some() {
-            // SAFETY: reads of fields the radio CPU updates.
-            match self.config {
-                Some(Config::Ble(_)) => {
-                    let now = unsafe { ble::counters(addr_of!((*self.state).ble)) };
-                    self.totals.update(now, u16::MAX);
-                }
-                Some(Config::Ieee802154(_)) => {
-                    let now = unsafe { ieee802154::counters(addr_of!((*self.state).ieee802154)) };
-                    self.totals.update(now, u16::from(u8::MAX));
-                }
-                None => {}
-            }
-        }
-        self.totals.counters
     }
 
     /// The driver client for `protocol`, opened on first use and kept open.
@@ -693,6 +405,235 @@ impl Radio {
         {
             self.post_continuous(handle);
         }
+    }
+}
+
+impl sniff_radio::Radio for Radio {
+    fn now_ns(&mut self) -> u64 {
+        self.clock.now() * NS_PER_RAT_TICK
+    }
+
+    fn start(&mut self, config: &Config) {
+        self.stop();
+        let handle = self.client(protocol(config));
+        let st = self.state;
+        // SAFETY: no command is running, so the radio CPU touches none of
+        // this until `RF_postCmd`.
+        unsafe {
+            let entries = addr_of_mut!((*st).entries).cast::<Entry>();
+            for i in 0..ENTRIES {
+                let entry = entries.add(i);
+                (*entry).next = entries.add((i + 1) % ENTRIES);
+                (*entry).status = sys::DATA_ENTRY_PENDING as u8;
+                (*entry).config = sys::DATA_ENTRY_TYPE_GEN as u8 | (LEN_PREFIX as u8) << 2;
+                (*entry).length = (size_of::<Entry>() - 8) as u16;
+            }
+            // A null last entry makes the ring circular.
+            (*st).queue = sys::dataQueue_t {
+                pCurrEntry: entries.cast(),
+                pLastEntry: ptr::null_mut(),
+            };
+            let queue = addr_of_mut!((*st).queue);
+            match config {
+                Config::Ble(c) => ble::prepare(&mut *addr_of_mut!((*st).ble), queue, c),
+                Config::Ieee802154(c) => {
+                    ieee802154::prepare(&mut *addr_of_mut!((*st).ieee802154), queue, c)
+                }
+            }
+        }
+        self.next = 0;
+        self.totals = Totals::default();
+        self.config = Some(*config);
+        self.post_continuous(handle);
+    }
+
+    fn stop(&mut self) {
+        self.cancel(0);
+    }
+
+    fn listen_ble(&mut self, window: &BleWindow) -> bool {
+        let (Some(Config::Ble(_)), Some((handle, _))) = (self.config, self.running) else {
+            return false;
+        };
+        if self.pending_windows() == Self::MAX_WINDOWS || self.now_ns() >= window.end_ns {
+            return false;
+        }
+        if self.windows.len == 0 && !self.paused {
+            // Gracefully: an aborted packet would leave its entry half written.
+            self.cancel(sys::RF_ABORT_GRACEFULLY);
+        }
+        let slot = self.windows.push();
+        let st = self.state;
+        // SAFETY: the slot is not queued, so the radio CPU touches none of
+        // it until `RF_postCmd`.
+        unsafe {
+            ble::prepare_window(
+                &mut *addr_of_mut!((*st).ble),
+                slot,
+                addr_of_mut!((*st).queue),
+                window,
+                rat(window.start_ns.saturating_sub(RX_START_LEAD_NS)),
+                rat(window.end_ns),
+            );
+            self.post(handle, addr_of_mut!((*st).ble.windows[slot].cmd).cast());
+        }
+        true
+    }
+
+    fn set_ble_channel(&mut self, channel: u8) -> bool {
+        let (Some(Config::Ble(config)), Some((handle, _))) = (self.config, self.running) else {
+            return false;
+        };
+        if config.ring || self.pending_windows() > 0 {
+            return false;
+        }
+        // Paused on a full queue, nothing runs; `resume` posts it later.
+        let paused = self.paused;
+        if !paused {
+            // Gracefully: an aborted packet would leave its entry half written.
+            self.cancel(sys::RF_ABORT_GRACEFULLY);
+        }
+        self.config = Some(Config::Ble(BleConfig { channel, ..config }));
+        // SAFETY: nothing is running, so the radio CPU does not read it.
+        unsafe { ble::set_channel(&mut *addr_of_mut!((*self.state).ble), channel) };
+        if !paused {
+            self.post_continuous(handle);
+        }
+        true
+    }
+
+    fn advance_ring(&mut self) -> bool {
+        let Some((handle, _)) = self.running else {
+            return false;
+        };
+        if !self.ring_running() {
+            return false;
+        }
+        // SAFETY: plain driver call on the current client.
+        unsafe { sys::RF_runDirectCmd(handle, ble::RING_ADVANCE) == sys::RF_StatCmdDoneSuccess }
+    }
+
+    fn ring_channel(&mut self) -> Option<u8> {
+        if !self.ring_running() {
+            return None;
+        }
+        // SAFETY: `STATE` is the radio's static state.
+        unsafe { ble::ring_channel(addr_of!((*self.state).ble)) }
+    }
+
+    const MAX_WINDOWS: usize = ble::WINDOWS;
+
+    fn pending_windows(&mut self) -> usize {
+        while self.windows.len > 0 {
+            // SAFETY: the radio CPU writes the status.
+            let status = unsafe {
+                ptr::read_volatile(addr_of!(
+                    (*self.state).ble.windows[self.windows.first].cmd.status
+                ))
+            };
+            if status & STATUS_FINISHED == 0 {
+                break;
+            }
+            self.windows.pop();
+            if self.windows.len == 0 {
+                self.paused = true;
+            }
+        }
+        self.windows.len
+    }
+
+    fn energy_scan(&mut self, channel: u8, duration_us: u32) -> Option<i8> {
+        self.stop();
+        self.config = None;
+        let handle = self.client(Protocol::Ieee802154);
+        let st = self.state;
+        // SAFETY: nothing is running; `RF_runCmd` returns once the radio CPU
+        // is done with the command.
+        unsafe {
+            ieee802154::prepare_ed(
+                &mut *addr_of_mut!((*st).ieee802154),
+                channel,
+                duration_us.saturating_mul((RAT_HZ / 1_000_000) as u32),
+            );
+            let cmd = addr_of_mut!((*st).ieee802154.ed);
+            sys::RF_runCmd(handle, cmd.cast(), sys::RF_PriorityNormal, None, 0);
+            (ptr::read_volatile(addr_of!((*cmd).status)) == sys::IEEE_DONE_OK as u16)
+                .then(|| ptr::read_volatile(addr_of!((*cmd).maxRssi)))
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
+
+    fn config(&self) -> Option<&Config> {
+        self.config.as_ref()
+    }
+
+    fn next_packet<R>(&mut self, f: impl FnOnce(&Packet<'_>) -> R) -> Option<R> {
+        self.running?;
+        let config = self.config?;
+        let mut f = Some(f);
+        loop {
+            let entry = self.entry(self.next);
+            // SAFETY: status is written by the radio CPU.
+            let status = unsafe { ptr::read_volatile(addr_of!((*entry).status)) };
+            if status != sys::DATA_ENTRY_FINISHED as u8 {
+                self.resume();
+                return None;
+            }
+            // The radio CPU leaves a finished entry alone until it is pending
+            // again; order the data reads after the status read.
+            compiler_fence(Ordering::Acquire);
+            // SAFETY: as above.
+            let data = unsafe { &*addr_of!((*entry).data) };
+            let element = element(data);
+            let packet = match config {
+                Config::Ble(_) => element.and_then(ble::parse).map(|(p, ts)| {
+                    Packet::Ble(BlePacket {
+                        timestamp_ns: self.clock.extend_ns(ts),
+                        ..p
+                    })
+                }),
+                Config::Ieee802154(c) => element.and_then(ieee802154::parse).map(|(p, ts)| {
+                    Packet::Ieee802154(Ieee802154Packet {
+                        timestamp_ns: self.clock.extend_ns(ts),
+                        channel: c.channel,
+                        ..p
+                    })
+                }),
+            };
+            let result = packet.map(|p| f.take().expect("called once")(&p));
+            compiler_fence(Ordering::Release);
+            // SAFETY: hands the entry back to the radio CPU.
+            unsafe {
+                ptr::write_volatile(addr_of_mut!((*entry).status), sys::DATA_ENTRY_PENDING as u8)
+            };
+            self.next = (self.next + 1) % ENTRIES;
+            self.resume();
+            // A malformed entry is skipped rather than ending the drain.
+            if result.is_some() {
+                return result;
+            }
+        }
+    }
+
+    fn counters(&mut self) -> Counters {
+        if self.running.is_some() {
+            // SAFETY: reads of fields the radio CPU updates.
+            match self.config {
+                Some(Config::Ble(_)) => {
+                    let now = unsafe { ble::counters(addr_of!((*self.state).ble)) };
+                    self.totals.update(now, u16::MAX);
+                }
+                Some(Config::Ieee802154(_)) => {
+                    let now = unsafe { ieee802154::counters(addr_of!((*self.state).ieee802154)) };
+                    self.totals.update(now, u16::from(u8::MAX));
+                }
+                None => {}
+            }
+        }
+        self.totals.counters
     }
 }
 

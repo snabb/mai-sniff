@@ -1,8 +1,15 @@
-//! Compiles the SysConfig output in `generated/` and the board's C.
+//! Provides `memory.x` and compiles the SysConfig output in `generated/` and
+//! the board's C.
 
 use std::env;
 
 fn main() {
+    println!(
+        "cargo:rustc-link-search={}",
+        env::var("CARGO_MANIFEST_DIR").unwrap()
+    );
+    println!("cargo:rerun-if-changed=memory.x");
+
     let includes = env::var("DEP_SIMPLELINK_INCLUDE").expect("simplelink-sys include paths");
     let define = env::var("DEP_SIMPLELINK_DEFINE").expect("simplelink-sys device define");
     let cflags = env::var("DEP_SIMPLELINK_CFLAGS").expect("simplelink-sys cflags");

@@ -1,0 +1,18 @@
+[package]
+name = "silabs-sys"
+description = "Silicon Labs EFR32xG24: RAIL bindings, the prebuilt RAIL library, the vector table and the SDK glue declarations"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/snabb/mai-sniff"
+publish = false
+links = "silabs"
+
+[build-dependencies]
+bindgen = "0.73"
+cc = "1.13"
+silabs-build = { path = "../silabs-build" }
+
+[dependencies]
+# `device`: this crate provides `__INTERRUPTS` and `device.x`.
+cortex-m-rt = { version = "0.7.7", features = ["device"] }

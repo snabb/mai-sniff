@@ -20,7 +20,7 @@ use anyhow::{Context, Result, bail};
 use sniff_host::board::{self, Dongle};
 use sniff_host::device::Device;
 use sniff_host::pcap::linktype;
-use sniff_proto::{BlePhy, BleRx, BleTarget, Ieee802154Rx};
+use sniff_proto::{Antenna, BlePhy, BleRx, BleTarget, Ieee802154Rx};
 
 use crate::capture::{self, PcapSink, Target};
 
@@ -81,6 +81,7 @@ const VALUE_OPTIONS: &[&str] = &[
     "--min_rssi",
     "--addresses",
     "--types",
+    "--antenna",
 ];
 const FLAG_OPTIONS: &[&str] = &[
     "--extcap-interfaces",
@@ -153,6 +154,12 @@ impl Options {
                 .parse()
                 .with_context(|| format!("--min_rssi must be -128 to 127 dBm, not {text}")),
         }
+    }
+
+    fn antenna(&self) -> Result<Option<Antenna>> {
+        self.get("--antenna")
+            .map(|t| crate::parse_antenna(t).map_err(anyhow::Error::msg))
+            .transpose()
     }
 
     fn target(&self, protocol: Protocol) -> Result<Target> {
@@ -229,6 +236,7 @@ impl Options {
                     hop_dwell_ms: if hop && target.is_none() { dwell } else { 0 },
                     bad_crc: self.has("--bad_crc"),
                     min_rssi_dbm: self.min_rssi()?,
+                    antenna: self.antenna()?,
                     ..BleRx::advertising(channel, phy)
                 };
                 capture::set_ble_filters(&mut rx, &addresses, &kinds)?;
@@ -252,6 +260,7 @@ impl Options {
                 Ok(Target::Ieee802154(Ieee802154Rx {
                     bad_fcs: self.has("--bad_crc"),
                     min_rssi_dbm: self.min_rssi()?,
+                    antenna: self.antenna()?,
                     ..Ieee802154Rx::new(channel(11, Ieee802154Rx::CHANNELS)?)
                 }))
             }
@@ -259,12 +268,22 @@ impl Options {
     }
 }
 
-/// The capture dialog for `protocol`.
-fn config(protocol: Protocol) -> String {
-    match protocol {
-        Protocol::Ble => ble_config(),
-        Protocol::Ieee802154 => ieee802154_config(),
+/// The capture dialog for `protocol`, with a choice of antenna if the board
+/// has an `antenna_switch`.
+fn config(protocol: Protocol, antenna_switch: bool) -> String {
+    let (mut out, number) = match protocol {
+        Protocol::Ble => (ble_config(), 12),
+        Protocol::Ieee802154 => (ieee802154_config(), 3),
+    };
+    if antenna_switch {
+        out.push_str(&format!(
+            "arg {{number={number}}}{{call=--antenna}}{{display=Antenna}}{{type=selector}}\
+             {{tooltip=Part of the board, or on its antenna connector}}\n\
+             value {{arg={number}}}{{value=onboard}}{{display=Onboard}}{{default=true}}\n\
+             value {{arg={number}}}{{value=external}}{{display=External}}{{default=false}}\n"
+        ));
     }
+    out
 }
 
 fn ieee802154_config() -> String {
@@ -363,7 +382,12 @@ pub fn main(args: &[String]) -> Result<()> {
             ),
         }
     } else if options.has("--extcap-config") {
-        print!("{}", config(options.protocol()?));
+        let antenna_switch = options
+            .get("--extcap-interface")
+            .and_then(|value| interface(value).ok())
+            .and_then(|(name, _)| board::by_short_name(name))
+            .is_some_and(|board| board.antenna_switch);
+        print!("{}", config(options.protocol()?, antenna_switch));
     } else if options.has("--capture") {
         let value = options
             .get("--extcap-interface")
@@ -378,6 +402,7 @@ pub fn main(args: &[String]) -> Result<()> {
 }
 
 fn capture(dongle: &Dongle, fifo: &Path, target: Target) -> Result<()> {
+    crate::check_antenna(dongle.board, target.antenna())?;
     let description = target.describe();
     let mut log =
         std::env::var_os("MAI_SNIFF_EXTCAP_LOG").and_then(|path| std::fs::File::create(path).ok());
@@ -442,7 +467,12 @@ mod tests {
     fn dialog_options_are_accepted() {
         for line in PROTOCOLS
             .iter()
-            .flat_map(|&p| config(p).lines().map(str::to_owned).collect::<Vec<_>>())
+            .flat_map(|&p| {
+                config(p, true)
+                    .lines()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
             .filter(|l| l.starts_with("arg "))
         {
             let line = line.as_str();
@@ -461,12 +491,15 @@ mod tests {
     #[test]
     fn each_selector_has_one_default_and_valid_values() {
         for protocol in PROTOCOLS {
-            selector_defaults(protocol);
+            for antenna_switch in [false, true] {
+                selector_defaults(protocol, antenna_switch);
+            }
         }
     }
 
-    fn selector_defaults(protocol: Protocol) {
-        let config = config(protocol);
+    fn selector_defaults(protocol: Protocol, antenna_switch: bool) {
+        let config = config(protocol, antenna_switch);
+        assert_eq!(config.contains("--antenna"), antenna_switch);
         for line in config.lines().filter(|l| l.contains("type=selector")) {
             let arg = &fields(line)["number"];
             let values: Vec<_> = config
@@ -643,6 +676,19 @@ mod tests {
         assert!(rx.bad_fcs);
         assert_eq!(rx.min_rssi_dbm, -80);
         assert!(target(Protocol::Ieee802154, &["--types", "ADV_IND"]).is_err());
+    }
+
+    #[test]
+    fn antenna_reaches_the_capture() {
+        for protocol in PROTOCOLS {
+            let antenna = |args: &[&str]| target(protocol, args).map(|t| t.antenna());
+            assert_eq!(antenna(&[]).unwrap(), None);
+            assert_eq!(
+                antenna(&["--antenna", "external"]).unwrap(),
+                Some(Antenna::External)
+            );
+            assert!(antenna(&["--antenna", "ceramic"]).is_err());
+        }
     }
 
     #[test]
