@@ -20,11 +20,8 @@ use core::ptr::{self, addr_of, addr_of_mut};
 use core::sync::atomic::{AtomicBool, Ordering, compiler_fence};
 
 use simplelink_sys as sys;
-use sniff_radio::Radio as _;
-
-pub use sniff_radio::{
-    BleConfig, BlePacket, BlePhy, BleRxPhy, BleWindow, Config, Counters, Ieee802154Config,
-    Ieee802154Packet, Packet,
+use sniff_radio::{
+    BleConfig, BlePacket, BleWindow, Config, Counters, Ieee802154Packet, Packet, Radio as _,
 };
 
 /// Ring length. A burst arrives faster than one packet's UART time, so this
@@ -564,10 +561,6 @@ impl sniff_radio::Radio for Radio {
 
     fn is_running(&self) -> bool {
         self.running.is_some()
-    }
-
-    fn config(&self) -> Option<&Config> {
-        self.config.as_ref()
     }
 
     fn next_packet<R>(&mut self, f: impl FnOnce(&Packet<'_>) -> R) -> Option<R> {

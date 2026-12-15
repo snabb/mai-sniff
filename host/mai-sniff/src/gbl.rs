@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use crate::bsl::crc32;
 use crate::gecko::BLOCK;
 use crate::image;
 
@@ -252,11 +253,6 @@ struct Tag<'a> {
     body: &'a [u8],
 }
 
-/// The GBL end tag's CRC: CRC-32/ISO-HDLC, as zlib's.
-fn crc32(data: &[u8]) -> u32 {
-    crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC).checksum(data)
-}
-
 /// A crate version `major.minor.patch` as an application version word.
 pub fn version_word(version: &str) -> u32 {
     let mut parts = version.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
@@ -372,11 +368,6 @@ mod tests {
             assert!(Gbl::from_bytes(with(padding), SPACE, 0).is_ok());
             assert!(Gbl::from_bytes(with(padding + 1), SPACE, 0).is_err());
         }
-    }
-
-    #[test]
-    fn crc_matches_zlib() {
-        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
     }
 
     #[test]

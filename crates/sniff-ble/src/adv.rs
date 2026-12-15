@@ -5,6 +5,13 @@
 
 use core::fmt;
 
+use crate::phy::Phy;
+
+/// Access address of advertising channel packets (§2.1.2).
+pub const ADVERTISING_ACCESS_ADDRESS: u32 = 0x8e89_bed6;
+/// CRC initial value of advertising channel packets (§3.1.1).
+pub const ADVERTISING_CRC_INIT: u32 = 0x55_5555;
+
 /// Advertising physical channel PDU type, the header's low 4 bits.
 ///
 /// Values shared between primary and secondary channel PDUs are named after
@@ -48,22 +55,6 @@ impl AdvPduType {
             7 => Self::AdvExtInd,
             8 => Self::AuxConnectRsp,
             other => Self::Reserved(other),
-        }
-    }
-
-    /// The specification's name.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::AdvInd => "ADV_IND",
-            Self::AdvDirectInd => "ADV_DIRECT_IND",
-            Self::AdvNonconnInd => "ADV_NONCONN_IND",
-            Self::ScanReq => "SCAN_REQ",
-            Self::ScanRsp => "SCAN_RSP",
-            Self::ConnectInd => "CONNECT_IND",
-            Self::AdvScanInd => "ADV_SCAN_IND",
-            Self::AdvExtInd => "ADV_EXT_IND",
-            Self::AuxConnectRsp => "AUX_CONNECT_RSP",
-            Self::Reserved(_) => "reserved",
         }
     }
 }
@@ -219,8 +210,6 @@ pub struct ExtendedHeader {
     pub adi: Option<u16>,
     /// AuxPtr.
     pub aux_ptr: Option<AuxPtr>,
-    /// TxPower in dBm.
-    pub tx_power: Option<i8>,
 }
 
 impl<'a> ExtendedPayload<'a> {
@@ -257,7 +246,7 @@ impl<'a> ExtendedPayload<'a> {
                 take(18)?; // SyncInfo
             }
             if flags & 0x40 != 0 {
-                header.tx_power = Some(take(1)?[0] as i8);
+                take(1)?; // TxPower
             }
         }
         Some(Self {
@@ -280,21 +269,8 @@ pub struct AuxPtr {
     /// Unit of [`AuxPtr::offset_us`], 30 or 300 µs; the packet may start up
     /// to one unit late.
     pub offset_unit_us: u32,
-    /// PHY of the auxiliary packet.
-    pub phy: AuxPhy,
-}
-
-/// The PHY in an [`AuxPtr`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AuxPhy {
-    /// LE 1M.
-    Le1M,
-    /// LE 2M.
-    Le2M,
-    /// LE Coded.
-    LeCoded,
-    /// A reserved value.
-    Reserved(u8),
+    /// PHY of the auxiliary packet, `None` for a reserved value.
+    pub phy: Option<Phy>,
 }
 
 impl AuxPtr {
@@ -310,10 +286,10 @@ impl AuxPtr {
             offset_us: u32::from(rest & 0x1fff) * unit_us,
             offset_unit_us: unit_us,
             phy: match rest >> 13 {
-                0 => AuxPhy::Le1M,
-                1 => AuxPhy::Le2M,
-                2 => AuxPhy::LeCoded,
-                other => AuxPhy::Reserved(other as u8),
+                0 => Some(Phy::Le1M),
+                1 => Some(Phy::Le2M),
+                2 => Some(Phy::LeCoded),
+                _ => None,
             },
         })
     }
@@ -349,14 +325,8 @@ impl AuxPtr {
     /// clocks' drift over the offset, or a little early. `None` for a
     /// reserved PHY.
     pub fn window(&self) -> Option<AuxWindow> {
-        // Preamble and access address: the receiver must still be
-        // searching when they end.
-        let sync_us = match self.phy {
-            AuxPhy::Le1M => 8 + 32,
-            AuxPhy::Le2M => 8 + 16,
-            AuxPhy::LeCoded => 80 + 256,
-            AuxPhy::Reserved(_) => return None,
-        };
+        // The receiver must still be searching when the access address ends.
+        let sync_us = (self.phy?.sync_ns() / 1000) as u32;
         let ppm = if self.ca_50ppm { 50 } else { 500 } + OWN_CLOCK_PPM;
         let drift = (u64::from(self.offset_us) * u64::from(ppm)).div_ceil(1_000_000) as u32;
         Some(AuxWindow {
@@ -424,8 +394,6 @@ impl<'a> Iterator for AdStructures<'a> {
 
 /// AD type values (Bluetooth Assigned Numbers §2.3).
 pub mod ad_type {
-    /// Flags.
-    pub const FLAGS: u8 = 0x01;
     /// Shortened Local Name.
     pub const SHORTENED_LOCAL_NAME: u8 = 0x08;
     /// Complete Local Name.
@@ -502,7 +470,7 @@ mod tests {
         assert!(ext.header.adv_a.is_none());
         assert_eq!(aux.offset_us, 300);
         assert_eq!(aux.offset_unit_us, 30);
-        assert_eq!(aux.phy, AuxPhy::Le2M);
+        assert_eq!(aux.phy, Some(Phy::Le2M));
         assert!(ext.adv_data.is_empty());
     }
 
@@ -539,7 +507,7 @@ mod tests {
     fn aux_window_waits_longer_for_coded_sync() {
         // 30 µs units, offset 20 units, CA 0–50 ppm, LE Coded.
         let aux = AuxPtr::parse(&[0x45, 20, 0x40]).unwrap();
-        assert_eq!(aux.phy, AuxPhy::LeCoded);
+        assert_eq!(aux.phy, Some(Phy::LeCoded));
         let w = aux.window().unwrap();
         assert_eq!(w.start_us, 600 - 1 - 500);
         assert_eq!(w.end_us, 600 + 30 + 1 + 30 + 336 + 100);

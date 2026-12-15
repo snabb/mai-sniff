@@ -16,13 +16,13 @@ use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
-use sniff_host::board::{self, Dongle};
-use sniff_host::device::Device;
-use sniff_host::pcap::linktype;
-use sniff_proto::{Antenna, BlePhy, BleRx, BleTarget, Ieee802154Rx};
+use anyhow::{Context, Result, anyhow, bail};
+use sniff_proto::Ieee802154Rx;
 
-use crate::capture::{self, PcapSink, Target};
+use crate::board::{self, Dongle};
+use crate::capture::{self, BleArgs, Ieee802154Args, PcapSink, Target};
+use crate::device::Device;
+use crate::pcap::linktype;
 
 /// Appended to a port's path to name its 802.15.4 interface; the bare path
 /// is the BLE one. Two interfaces rather than a protocol option because the
@@ -146,126 +146,65 @@ impl Options {
         self.values.get(name).map(String::as_str)
     }
 
-    /// `--min_rssi`; the dialog's default -128 keeps all.
-    fn min_rssi(&self) -> Result<i8> {
-        match self.get("--min_rssi").filter(|t| !t.is_empty()) {
-            None => Ok(i8::MIN),
-            Some(text) => text
-                .parse()
-                .with_context(|| format!("--min_rssi must be -128 to 127 dBm, not {text}")),
-        }
-    }
-
-    fn antenna(&self) -> Result<Option<Antenna>> {
-        self.get("--antenna")
-            .map(|t| crate::parse_antenna(t).map_err(anyhow::Error::msg))
-            .transpose()
-    }
-
+    /// The capture asked for. The dialog's options are those of the command
+    /// line, but it also sends empty text fields, and the channel and dwell
+    /// time when another field overrides them.
     fn target(&self, protocol: Protocol) -> Result<Target> {
-        let channel = |default: u8, range: std::ops::RangeInclusive<u8>| match self.get("--channel")
-        {
-            None => Ok(default),
-            Some(text) => match text.parse::<u8>() {
-                Ok(n) if range.contains(&n) => Ok(n),
-                _ => bail!(
-                    "--channel must be {} to {}, not {text}",
-                    range.start(),
-                    range.end()
-                ),
-            },
+        let set = |name| self.get(name).is_some_and(|value| !value.is_empty());
+        let following = set("--target") || set("--irk");
+        let hopping = matches!(self.get("--channel"), None | Some("hop"));
+        let list = |value: &str| -> Vec<String> {
+            let items = value.split([',', ' ']).filter(|item| !item.is_empty());
+            items.map(str::to_owned).collect()
         };
-        match protocol {
-            Protocol::Ble => {
-                let phy = match self.get("--phy").unwrap_or("1m") {
-                    "1m" => BlePhy::Le1M,
-                    "2m" => BlePhy::Le2M,
-                    "coded" => BlePhy::LeCoded,
-                    other => bail!("--phy must be 1m, 2m or coded, not {other}"),
-                };
-                let hop = matches!(self.get("--channel"), None | Some("hop"));
-                let dwell = match self.get("--dwell") {
-                    None => 100,
-                    Some(text) => match text.parse::<u16>() {
-                        Ok(n) if n > 0 => n,
-                        _ => bail!("--dwell must be 1 to 65535 ms, not {text}"),
-                    },
-                };
-                // Wireshark may pass an emptied text field.
-                let text = |name| self.get(name).filter(|t| !t.is_empty());
-                let target = match (text("--target"), text("--irk")) {
-                    (Some(_), Some(_)) => bail!("--target and --irk exclude each other"),
-                    (Some(text), None) => Some(BleTarget::Address(
-                        crate::parse_address(text).map_err(anyhow::Error::msg)?,
-                    )),
-                    (None, Some(text)) => Some(BleTarget::Irk(
-                        crate::parse_key(text).map_err(anyhow::Error::msg)?,
-                    )),
-                    (None, None) => None,
-                };
-                let ltk = text("--ltk")
-                    .map(|t| crate::parse_key(t).map_err(anyhow::Error::msg))
-                    .transpose()?;
-                let follow_connections = self.has("--follow_connections");
-                if ltk.is_some() && !follow_connections {
-                    bail!("--ltk decrypts followed connections: add --follow_connections");
-                }
-                // Following a target overrides the channel selector.
-                let channel = if hop || target.is_some() {
-                    37
-                } else {
-                    channel(37, 0..=39)?
-                };
-                let list = |name| {
-                    text(name)
-                        .unwrap_or("")
-                        .split([',', ' '])
-                        .filter(|t| !t.is_empty())
-                };
-                let addresses = list("--addresses")
-                    .map(|t| crate::parse_identity(t).map_err(anyhow::Error::msg))
-                    .collect::<Result<Vec<_>>>()?;
-                let kinds = list("--types")
-                    .map(|t| crate::parse_adv_kind(t).map_err(anyhow::Error::msg))
-                    .collect::<Result<Vec<_>>>()?;
-                let mut rx = BleRx {
-                    target,
-                    follow_aux: !self.has("--no_aux"),
-                    follow_connections,
-                    ltk,
-                    hop_dwell_ms: if hop && target.is_none() { dwell } else { 0 },
-                    bad_crc: self.has("--bad_crc"),
-                    min_rssi_dbm: self.min_rssi()?,
-                    antenna: self.antenna()?,
-                    ..BleRx::advertising(channel, phy)
-                };
-                capture::set_ble_filters(&mut rx, &addresses, &kinds)?;
-                Ok(Target::Ble(rx))
+
+        let mut args = Vec::new();
+        for (&name, value) in &self.values {
+            let overridden = match name {
+                "--channel" => protocol == Protocol::Ble && (following || hopping),
+                "--dwell" => protocol == Protocol::Ble && (following || !hopping),
+                _ => false,
+            };
+            let ours = !name.starts_with("--extcap-") && name != "--fifo";
+            if !ours || overridden || value.is_empty() {
+                continue;
             }
-            Protocol::Ieee802154 => {
-                if self.get("--phy").is_some()
-                    || self.get("--dwell").is_some()
-                    || self.get("--target").is_some()
-                    || self.get("--irk").is_some()
-                    || self.get("--ltk").is_some()
-                    || self.has("--no_aux")
-                    || self.has("--follow_connections")
-                    || self.get("--addresses").is_some_and(|t| !t.is_empty())
-                    || self.get("--types").is_some_and(|t| !t.is_empty())
-                {
-                    bail!(
-                        "--phy, --dwell, --target, --irk, --ltk, --no_aux, --follow_connections, --addresses and --types are BLE options"
-                    );
+            match name {
+                "--addresses" => {
+                    args.extend(list(value).iter().map(|a| format!("--address={a}")));
                 }
-                Ok(Target::Ieee802154(Ieee802154Rx {
-                    bad_fcs: self.has("--bad_crc"),
-                    min_rssi_dbm: self.min_rssi()?,
-                    antenna: self.antenna()?,
-                    ..Ieee802154Rx::new(channel(11, Ieee802154Rx::CHANNELS)?)
-                }))
+                "--types" => args.push(format!("--types={}", list(value).join(","))),
+                _ => args.push(format!("{}={value}", name.replace('_', "-"))),
+            }
+        }
+        for flag in ["--bad_crc", "--no_aux", "--follow_connections"] {
+            if self.has(flag) {
+                args.push(flag.replace('_', "-"));
+            }
+        }
+        match protocol {
+            Protocol::Ble => parse::<BleArgs>(args)?.target(),
+            Protocol::Ieee802154 => {
+                if !set("--channel") {
+                    args.push("--channel=11".into());
+                }
+                Ok(parse::<Ieee802154Args>(args)?.target())
             }
         }
     }
+}
+
+/// Parse `args` as the command line does.
+fn parse<A: clap::Args>(args: Vec<String>) -> Result<A> {
+    A::augment_args(clap::Command::new("extcap").no_binary_name(true))
+        .try_get_matches_from(args)
+        .and_then(|matches| A::from_arg_matches(&matches))
+        .map_err(|e| {
+            // What follows is usage, with options spelled unlike the dialog's.
+            let text = e.to_string();
+            let message = text.split("\n\n").next().unwrap_or_default();
+            anyhow!("{}", message.trim_start_matches("error: "))
+        })
 }
 
 /// The capture dialog for `protocol`, with a choice of antenna if the board
@@ -451,7 +390,8 @@ fn capture(dongle: &Dongle, fifo: &Path, target: Target) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sniff_ble::AdvKind;
+    use sniff_ble::{AdvKind, Identity, Phy};
+    use sniff_proto::{Antenna, BleRx};
 
     fn fields(line: &str) -> HashMap<String, String> {
         line.split('{')
@@ -546,7 +486,7 @@ mod tests {
                 (
                     37,
                     0,
-                    Some(BleTarget::Address([0x01, 0x53, 0x00, 0x5e, 0x00, 0x00]))
+                    Some(Identity::Address([0x01, 0x53, 0x00, 0x5e, 0x00, 0x00]))
                 )
             );
         }
@@ -564,7 +504,7 @@ mod tests {
         let irk = "ec0234a3 57c8ad05 341010a6 0a397d9b";
         assert_eq!(
             target(&["--irk", irk]).unwrap(),
-            Some(BleTarget::Irk([
+            Some(Identity::Irk([
                 0xec, 0x02, 0x34, 0xa3, 0x57, 0xc8, 0xad, 0x05, 0x34, 0x10, 0x10, 0xa6, 0x0a, 0x39,
                 0x7d, 0x9b
             ]))
@@ -619,8 +559,8 @@ mod tests {
         assert_eq!(
             rx.addresses[..3],
             [
-                Some(BleTarget::Address([0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa])),
-                Some(BleTarget::Irk(
+                Some(Identity::Address([0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa])),
+                Some(Identity::Irk(
                     crate::parse_key("4c68384139f574d836bcf34e9dfb01bf").unwrap()
                 )),
                 None
@@ -641,7 +581,7 @@ mod tests {
         .unwrap() else {
             panic!("not BLE");
         };
-        let all = BleRx::advertising(37, BlePhy::Le1M);
+        let all = BleRx::advertising(37, Phy::Le1M);
         assert_eq!(
             (rx.addresses, rx.adv_kinds, rx.min_rssi_dbm, rx.bad_crc),
             (all.addresses, all.adv_kinds, all.min_rssi_dbm, all.bad_crc)
@@ -675,7 +615,10 @@ mod tests {
         };
         assert!(rx.bad_fcs);
         assert_eq!(rx.min_rssi_dbm, -80);
-        assert!(target(Protocol::Ieee802154, &["--types", "ADV_IND"]).is_err());
+        for ble_only in [["--types", "ADV_IND"], ["--dwell", "100"]] {
+            let args = [&["--channel", "15"], &ble_only[..]].concat();
+            assert!(target(Protocol::Ieee802154, &args).is_err());
+        }
     }
 
     #[test]
@@ -689,6 +632,14 @@ mod tests {
             );
             assert!(antenna(&["--antenna", "ceramic"]).is_err());
         }
+    }
+
+    #[test]
+    fn errors_come_without_usage() {
+        let error = target(Protocol::Ble, &["--ltk", &"0".repeat(32)]).unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains("--follow-connections"), "{text}");
+        assert!(!text.contains("Usage"), "{text}");
     }
 
     #[test]

@@ -4,11 +4,11 @@
 
 use anyhow::{Context, Result};
 use clap::Args;
-use sniff_host::board::Dongle;
-use sniff_host::device::Device;
 use sniff_proto::{Antenna, EnergyScan, Ieee802154Rx};
 
+use crate::board::Dongle;
 use crate::capture::ieee802154_frequency_mhz;
+use crate::device::Device;
 use crate::{check_antenna, parse_antenna};
 
 /// Options of `scan`.

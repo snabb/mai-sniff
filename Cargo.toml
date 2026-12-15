@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/sniff-ble", "crates/sniff-proto", "host/sniff-host", "host/mai-sniff"]
+members = ["crates/sniff-ble", "crates/sniff-proto", "host/mai-sniff"]
 # Firmware builds for thumbv7em/thumbv8m in workspaces of its own.
 exclude = ["firmware"]
 
@@ -13,7 +13,6 @@ publish = false
 
 [workspace.dependencies]
 sniff-ble = { path = "crates/sniff-ble" }
-sniff-host = { path = "host/sniff-host" }
 sniff-proto = { path = "crates/sniff-proto" }
 anyhow = "1.0"
 clap = { version = "4.6", features = ["derive"] }

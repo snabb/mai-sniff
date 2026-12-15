@@ -247,15 +247,13 @@ const SL_STATUS_OK: i32 = 0;
 #[derive(Default)]
 pub struct RadioAes(());
 
-impl sniff_ble::Aes128 for RadioAes {
+impl sniff_ble::Crypto for RadioAes {
     fn encrypt(&mut self, key: &[u8; 16], block: &mut [u8; 16]) {
         // SAFETY: valid buffers; the main loop is RADIOAES's only user.
         let status = unsafe { sys::silabs_aes128_encrypt(key, block) };
         assert_eq!(status, SL_STATUS_OK, "AES: status {status:#x}");
     }
-}
 
-impl sniff_ble::Ccm for RadioAes {
     fn decrypt(
         &mut self,
         key: &[u8; 16],

@@ -3,18 +3,7 @@
 //! Telling apart the secondary channel PDUs that share the ADV_EXT_IND PDU
 //! type (§2.3.1): the header does not say which one a PDU is.
 
-use crate::{AdvPdu, AdvPduType, Phy, air_time_ns};
-
-/// A secondary advertising channel PDU of the ADV_EXT_IND PDU type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AuxPduType {
-    /// AUX_ADV_IND.
-    AuxAdvInd,
-    /// AUX_CHAIN_IND.
-    AuxChainInd,
-    /// AUX_SCAN_RSP.
-    AuxScanRsp,
-}
+use crate::{AdvKind, AdvPdu, AdvPduType, RxPhy};
 
 /// An AuxPtr from a secondary channel PDU, which leads to an AUX_CHAIN_IND.
 #[derive(Debug, Clone, Copy)]
@@ -32,7 +21,7 @@ struct Chain {
 ///
 /// Feed it every advertising packet with a good CRC, in order.
 #[derive(Debug, Clone, Default)]
-pub struct AuxTypes {
+pub(crate) struct AuxTypes {
     /// Channel, AdvA and end of the last AUX_SCAN_REQ.
     scan_req: Option<(u8, [u8; 6], u64)>,
     /// Several advertisers' chains may interleave.
@@ -44,20 +33,18 @@ const REPLY_WITHIN_NS: u64 = 150_000 + 100_000;
 
 impl AuxTypes {
     /// Account for `adv`, received on `channel` from `t_ns` on, returning
-    /// its type if it is a secondary channel PDU of the ADV_EXT_IND type.
-    /// `coded_s8` matters for LE Coded only.
-    pub fn on_packet(
+    /// its kind if it is a secondary channel PDU of the ADV_EXT_IND type.
+    pub(crate) fn on_packet(
         &mut self,
         adv: &AdvPdu<'_>,
         channel: u8,
-        phy: Phy,
-        coded_s8: bool,
+        phy: RxPhy,
         t_ns: u64,
-    ) -> Option<AuxPduType> {
+    ) -> Option<AdvKind> {
         if channel > 36 {
             return None;
         }
-        let end_ns = t_ns + air_time_ns(phy, coded_s8, 2 + adv.payload.len());
+        let end_ns = t_ns + phy.air_time_ns(2 + adv.payload.len());
         if adv.pdu_type == AdvPduType::ScanReq {
             self.scan_req = adv.adv_address().map(|a| (channel, a.bytes, end_ns));
             return None;
@@ -73,7 +60,7 @@ impl AuxTypes {
             && Some(a) == adv_a
             && t_ns.saturating_sub(req_end) < REPLY_WITHIN_NS
         {
-            AuxPduType::AuxScanRsp
+            AdvKind::AuxScanRsp
         } else if adv_a.is_none()
             && let Some(slot) = self.chains.iter_mut().find(|c| {
                 c.is_some_and(|c| {
@@ -84,9 +71,9 @@ impl AuxTypes {
             })
         {
             *slot = None;
-            AuxPduType::AuxChainInd
+            AdvKind::AuxChainInd
         } else {
-            AuxPduType::AuxAdvInd
+            AdvKind::AuxAdvInd
         };
         if let Some(aux) = ext.header.aux_ptr
             && let Some(window) = aux.window()
@@ -146,14 +133,8 @@ mod tests {
         pdu
     }
 
-    fn feed(types: &mut AuxTypes, pdu: &[u8], channel: u8, t_ns: u64) -> Option<AuxPduType> {
-        types.on_packet(
-            &AdvPdu::parse(pdu).unwrap(),
-            channel,
-            Phy::Le1M,
-            false,
-            t_ns,
-        )
+    fn feed(types: &mut AuxTypes, pdu: &[u8], channel: u8, t_ns: u64) -> Option<AdvKind> {
+        types.on_packet(&AdvPdu::parse(pdu).unwrap(), channel, RxPhy::Le1M, t_ns)
     }
 
     #[test]
@@ -161,7 +142,7 @@ mod tests {
         let mut types = AuxTypes::default();
         assert_eq!(
             feed(&mut types, &ext(true, None), 5, 0),
-            Some(AuxPduType::AuxAdvInd)
+            Some(AdvKind::AuxAdvInd)
         );
         let req = scan_req();
         assert_eq!(feed(&mut types, &req, 5, 400_000), None);
@@ -169,13 +150,13 @@ mod tests {
         let rsp_at = 400_000 + 160_000 + 150_000;
         assert_eq!(
             feed(&mut types, &ext(true, None), 5, rsp_at),
-            Some(AuxPduType::AuxScanRsp)
+            Some(AdvKind::AuxScanRsp)
         );
         // Not on another channel.
         feed(&mut types, &req, 5, 1_000_000);
         assert_eq!(
             feed(&mut types, &ext(true, None), 6, 1_310_000),
-            Some(AuxPduType::AuxAdvInd)
+            Some(AdvKind::AuxAdvInd)
         );
     }
 
@@ -188,18 +169,18 @@ mod tests {
         let first = ext(true, Some((20, 2)));
         assert_eq!(
             feed(&mut types, &first, 9, 3_000_000),
-            Some(AuxPduType::AuxAdvInd)
+            Some(AdvKind::AuxAdvInd)
         );
         // 2 × 300 µs on.
         let chain = ext(false, None);
         assert_eq!(
             feed(&mut types, &chain, 20, 3_600_000),
-            Some(AuxPduType::AuxChainInd)
+            Some(AdvKind::AuxChainInd)
         );
         // Nothing points there any more.
         assert_eq!(
             feed(&mut types, &chain, 20, 3_610_000),
-            Some(AuxPduType::AuxAdvInd)
+            Some(AdvKind::AuxAdvInd)
         );
     }
 }

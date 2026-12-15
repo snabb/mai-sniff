@@ -15,10 +15,8 @@ const ACK: u8 = 0xCC;
 const NAK: u8 = 0x33;
 const SYNC: [u8; 2] = [0x55, 0x55];
 
-const CMD_PING: u8 = 0x20;
 const CMD_GET_STATUS: u8 = 0x23;
 const CMD_SEND_DATA: u8 = 0x24;
-const CMD_RESET: u8 = 0x25;
 const CMD_SECTOR_ERASE: u8 = 0x26;
 const CMD_CRC32: u8 = 0x27;
 const CMD_GET_CHIP_ID: u8 = 0x28;
@@ -147,12 +145,6 @@ impl<P: Read + Write> Bsl<P> {
         self.wait_ack(REPLY_TIMEOUT)
     }
 
-    /// Check that the bootloader answers.
-    pub fn ping(&mut self) -> Result<()> {
-        self.command(&[CMD_PING], REPLY_TIMEOUT)?;
-        self.check_status()
-    }
-
     /// The 32-bit user code from `AON_PMCTL:JTAGUSERCODE`.
     pub fn chip_id(&mut self) -> Result<u32> {
         self.command(&[CMD_GET_CHIP_ID], REPLY_TIMEOUT)?;
@@ -259,12 +251,6 @@ impl<P: Read + Write> Bsl<P> {
         Ok(())
     }
 
-    /// Reset the device. It boots the flash image if CCFG marks it valid and
-    /// the backdoor pin is not asserted.
-    pub fn reset(&mut self) -> Result<()> {
-        self.command(&[CMD_RESET], REPLY_TIMEOUT)
-    }
-
     /// Send one packet and wait for its ACK.
     fn command(&mut self, data: &[u8], timeout: Duration) -> Result<()> {
         let size = u8::try_from(data.len() + 2).expect("bootloader packets are at most 255 bytes");
@@ -352,7 +338,8 @@ fn checksum(data: &[u8]) -> u8 {
     data.iter().fold(0u8, |sum, &b| sum.wrapping_add(b))
 }
 
-/// The CRC the bootloader computes: CRC-32/ISO-HDLC, as zlib's `crc32`.
+/// The CRC of the ROM bootloader and of GBL files: CRC-32/ISO-HDLC, as
+/// zlib's `crc32`.
 pub fn crc32(data: &[u8]) -> u32 {
     crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC).checksum(data)
 }
@@ -427,20 +414,20 @@ mod tests {
     }
 
     #[test]
-    fn ping_frames_the_command_and_checks_status() {
+    fn sector_erase_frames_the_command_and_checks_status() {
         let mut device = vec![ACK];
         device.extend(status_ok());
         let mut bsl = Bsl::new(Script::with(&device));
-        bsl.ping().unwrap();
+        bsl.sector_erase(0x2000).unwrap();
         let host = bsl.into_inner().host;
-        // PING, then GET_STATUS, then the ACK for the status packet.
-        assert_eq!(host, [3, 0x20, 0x20, 3, 0x23, 0x23, ACK]);
+        // SECTOR_ERASE, then GET_STATUS, then the ACK for the status packet.
+        assert_eq!(host, [7, 0x46, 0x26, 0, 0, 0x20, 0, 3, 0x23, 0x23, ACK]);
     }
 
     #[test]
     fn a_nak_is_reported() {
         let mut bsl = Bsl::new(Script::with(&[NAK]));
-        assert!(matches!(bsl.ping(), Err(Error::Nak)));
+        assert!(matches!(bsl.sector_erase(0), Err(Error::Nak)));
     }
 
     #[test]
@@ -449,7 +436,7 @@ mod tests {
         device.extend(reply(&[0x43]));
         let mut bsl = Bsl::new(Script::with(&device));
         assert!(matches!(
-            bsl.ping(),
+            bsl.sector_erase(0),
             Err(Error::Status(Status::InvalidAddress))
         ));
     }

@@ -8,8 +8,8 @@
 
 use std::io::{self, Write};
 
-use sniff_ble::AuxPduType;
-use sniff_proto::{BleCrypt, BleDirection, BlePacket, BleRx, BleRxPhy, Ieee802154Packet};
+use sniff_ble::{ADVERTISING_ACCESS_ADDRESS, AdvKind, Crypt, Direction, RxPhy};
+use sniff_proto::{BlePacket, Ieee802154Packet};
 
 /// Link-layer type numbers (tcpdump registry).
 pub mod linktype {
@@ -131,14 +131,14 @@ mod flags {
 
 /// `packet` as a `LINKTYPE_BLUETOOTH_LE_LL_WITH_PHDR` record: 10-byte RF
 /// pseudo-header, access address, coding indicator on LE Coded, PDU and CRC.
-/// `aux` is its type if it is a secondary channel PDU of the ADV_EXT_IND
-/// type; Wireshark cannot tell them apart otherwise.
-pub fn btle_rf(packet: &BlePacket<'_>, aux: Option<AuxPduType>) -> Vec<u8> {
+/// The header tells Wireshark the kind of a secondary channel PDU of the
+/// ADV_EXT_IND type, which the PDU does not.
+pub fn btle_rf(packet: &BlePacket<'_>) -> Vec<u8> {
     let (phy, coding_indicator) = match packet.phy {
-        BleRxPhy::Le1M => (0, None),
-        BleRxPhy::Le2M => (1, None),
-        BleRxPhy::LeCodedS8 => (2, Some(0)),
-        BleRxPhy::LeCodedS2 => (2, Some(1)),
+        RxPhy::Le1M => (0, None),
+        RxPhy::Le2M => (1, None),
+        RxPhy::LeCodedS8 => (2, Some(0)),
+        RxPhy::LeCodedS2 => (2, Some(1)),
     };
     let mut bits = flags::DEWHITENED
         | flags::SIGNAL_VALID
@@ -149,22 +149,22 @@ pub fn btle_rf(packet: &BlePacket<'_>, aux: Option<AuxPduType>) -> Vec<u8> {
         bits |= flags::CRC_VALID;
     }
     let secondary_advertising =
-        packet.access_address == BleRx::ADVERTISING_ACCESS_ADDRESS && packet.channel <= 36;
+        packet.access_address == ADVERTISING_ACCESS_ADDRESS && packet.channel <= 36;
     if secondary_advertising {
         bits |= flags::PDU_AUX_ADV << flags::PDU_TYPE_SHIFT;
-        bits |= match aux {
-            None | Some(AuxPduType::AuxAdvInd) => 0,
-            Some(AuxPduType::AuxChainInd) => 1,
-            Some(AuxPduType::AuxScanRsp) => 3,
+        bits |= match packet.kind {
+            Some(AdvKind::AuxChainInd) => 1,
+            Some(AdvKind::AuxScanRsp) => 3,
+            _ => 0,
         } << flags::AUX_TYPE_SHIFT;
     }
-    if packet.crypt == BleCrypt::Decrypted {
+    if packet.crypt == Crypt::Decrypted {
         bits |= flags::DECRYPTED | flags::MIC_CHECKED | flags::MIC_VALID;
     }
     bits |= match packet.direction {
-        BleDirection::Unknown => 0,
-        BleDirection::CentralToPeripheral => flags::PDU_DATA_C_TO_P,
-        BleDirection::PeripheralToCentral => flags::PDU_DATA_P_TO_C,
+        Direction::Unknown => 0,
+        Direction::CentralToPeripheral => flags::PDU_DATA_C_TO_P,
+        Direction::PeripheralToCentral => flags::PDU_DATA_P_TO_C,
     } << flags::PDU_TYPE_SHIFT;
 
     let mut out = Vec::with_capacity(BLE_SNAPLEN as usize);
@@ -255,7 +255,7 @@ mod tests {
         assert_eq!(&out[header_len..], packet.psdu);
     }
 
-    fn packet(phy: BleRxPhy, crc_ok: bool) -> BlePacket<'static> {
+    fn packet(phy: RxPhy, crc_ok: bool) -> BlePacket<'static> {
         BlePacket {
             timestamp_ns: 0,
             channel: 38,
@@ -263,15 +263,16 @@ mod tests {
             rssi_dbm: -70,
             crc_ok,
             access_address: 0x8e89_bed6,
-            direction: BleDirection::Unknown,
-            crypt: BleCrypt::Plain,
+            kind: None,
+            direction: Direction::Unknown,
+            crypt: Crypt::Plain,
             pdu_and_crc: &[0x42, 0x00, 1, 2, 3],
         }
     }
 
     #[test]
     fn uncoded_record_layout() {
-        let out = btle_rf(&packet(BleRxPhy::Le2M, true), None);
+        let out = btle_rf(&packet(RxPhy::Le2M, true));
         assert_eq!(out[0], 12, "channel 38 is RF channel 12");
         assert_eq!(out[1] as i8, -70);
         assert_eq!(&out[4..8], &[0xd6, 0xbe, 0x89, 0x8e]);
@@ -285,18 +286,18 @@ mod tests {
 
     #[test]
     fn direction_sets_the_pdu_type() {
-        let mut p = packet(BleRxPhy::Le1M, true);
-        p.direction = BleDirection::PeripheralToCentral;
-        let out = btle_rf(&p, None);
+        let mut p = packet(RxPhy::Le1M, true);
+        p.direction = Direction::PeripheralToCentral;
+        let out = btle_rf(&p);
         let bits = u16::from_le_bytes([out[8], out[9]]);
         assert_eq!((bits >> 7) & 7, 3, "Data, Slave to Master");
     }
 
     #[test]
     fn secondary_advertising_carries_the_aux_type() {
-        let mut p = packet(BleRxPhy::Le1M, true);
-        p.channel = 5;
-        let out = btle_rf(&p, Some(AuxPduType::AuxScanRsp));
+        let mut p = packet(RxPhy::Le1M, true);
+        (p.channel, p.kind) = (5, Some(AdvKind::AuxScanRsp));
+        let out = btle_rf(&p);
         let bits = u16::from_le_bytes([out[8], out[9]]);
         assert_eq!((bits >> 7) & 7, 1, "Auxiliary Advertising");
         assert_eq!((bits >> 12) & 3, 3, "AUX_SCAN_RSP");
@@ -304,11 +305,11 @@ mod tests {
 
     #[test]
     fn decrypted_data_is_flagged() {
-        let mut p = packet(BleRxPhy::Le1M, true);
+        let mut p = packet(RxPhy::Le1M, true);
         (p.channel, p.access_address) = (5, 0x5065_4c24);
-        p.direction = BleDirection::CentralToPeripheral;
-        p.crypt = BleCrypt::Decrypted;
-        let out = btle_rf(&p, None);
+        p.direction = Direction::CentralToPeripheral;
+        p.crypt = Crypt::Decrypted;
+        let out = btle_rf(&p);
         let bits = u16::from_le_bytes([out[8], out[9]]);
         assert_eq!((bits >> 7) & 7, 2, "data, central to peripheral");
         assert_eq!(bits & 0x3008, 0x3008, "decrypted, MIC checked and valid");
@@ -316,7 +317,7 @@ mod tests {
 
     #[test]
     fn coded_record_has_coding_indicator() {
-        let out = btle_rf(&packet(BleRxPhy::LeCodedS2, false), None);
+        let out = btle_rf(&packet(RxPhy::LeCodedS2, false));
         let bits = u16::from_le_bytes([out[8], out[9]]);
         assert_eq!(bits >> 14, 2, "LE Coded");
         assert_eq!(bits & flags::CRC_VALID, 0);

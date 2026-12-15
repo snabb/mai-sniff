@@ -3,32 +3,11 @@
 //! Link Layer encryption of data channel PDUs (Core 6.3 Vol 6 Part B
 //! §5.1.3, Part E §2).
 
-use crate::{Aes128, DataPdu, Direction};
-
-/// AES-CCM as the Link Layer uses it (Vol 6 Part E §2): a 13-octet nonce,
-/// one octet of additional authenticated data and a 4-octet MIC.
-pub trait Ccm {
-    /// Decrypt `ciphertext` into `plaintext`, of the same length, with `key`
-    /// (most significant octet first), returning whether `mic` is valid.
-    /// `plaintext` is unspecified unless it is.
-    fn decrypt(
-        &mut self,
-        key: &[u8; 16],
-        nonce: &[u8; 13],
-        aad: u8,
-        ciphertext: &[u8],
-        mic: &[u8; 4],
-        plaintext: &mut [u8],
-    ) -> bool;
-}
-
-/// The cryptography decryption needs.
-pub trait Crypto: Aes128 + Ccm {}
-
-impl<T: Aes128 + Ccm> Crypto for T {}
+use crate::{Crypto, DataPdu, Direction};
+use serde::{Deserialize, Serialize};
 
 /// What a data channel PDU's payload was on air.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Crypt {
     /// In the clear, or not known to be encrypted.
     Plain,
@@ -53,7 +32,7 @@ const COUNTER_SEARCH: u64 = 5;
 /// §5.1.3.1). The diversifiers are as transmitted, least significant octet
 /// first; `ltk` and the result most significant first.
 pub fn session_key(
-    aes: &mut impl Aes128,
+    crypto: &mut impl Crypto,
     ltk: &[u8; 16],
     skd_c: &[u8; 8],
     skd_p: &[u8; 8],
@@ -63,7 +42,7 @@ pub fn session_key(
         block[i] = skd_p[7 - i];
         block[8 + i] = skd_c[7 - i];
     }
-    aes.encrypt(ltk, &mut block);
+    crypto.encrypt(ltk, &mut block);
     block
 }
 
@@ -241,7 +220,7 @@ impl Encryption {
     }
 
     /// The session, derived once its parts are known.
-    fn session(&mut self, aes: &mut impl Aes128) -> Option<&mut Session> {
+    fn session(&mut self, crypto: &mut impl Crypto) -> Option<&mut Session> {
         if self.session.is_none() {
             let ltk = self.ltk?;
             let (skd_c, iv_c) = self.request?;
@@ -250,7 +229,7 @@ impl Encryption {
             iv[..4].copy_from_slice(&iv_c);
             iv[4..].copy_from_slice(&iv_p);
             self.session = Some(Session {
-                key: session_key(aes, &ltk, &skd_c, &skd_p),
+                key: session_key(crypto, &ltk, &skd_c, &skd_p),
                 iv,
                 senders: Default::default(),
             });
@@ -329,39 +308,8 @@ fn index(sender: Direction) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aes::cipher::{BlockCipherEncrypt, KeyInit};
-    use ccm::aead::AeadInOut;
+    use crate::crypto::SoftCrypto;
     use std::vec::Vec;
-
-    #[derive(Default)]
-    struct SoftCrypto {
-        ccm_calls: usize,
-    }
-
-    impl Aes128 for SoftCrypto {
-        fn encrypt(&mut self, key: &[u8; 16], block: &mut [u8; 16]) {
-            aes::Aes128::new(key.into()).encrypt_block(block.into());
-        }
-    }
-
-    impl Ccm for SoftCrypto {
-        fn decrypt(
-            &mut self,
-            key: &[u8; 16],
-            nonce: &[u8; 13],
-            aad: u8,
-            ciphertext: &[u8],
-            mic: &[u8; 4],
-            plaintext: &mut [u8],
-        ) -> bool {
-            self.ccm_calls += 1;
-            type Ccm = ccm::Ccm<aes::Aes128, ccm::consts::U4, ccm::consts::U13>;
-            plaintext.copy_from_slice(ciphertext);
-            Ccm::new(key.into())
-                .decrypt_inout_detached(nonce.into(), &[aad], plaintext.into(), mic.into())
-                .is_ok()
-        }
-    }
 
     fn hex(s: &str) -> Vec<u8> {
         s.split_whitespace()

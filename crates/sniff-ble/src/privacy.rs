@@ -2,28 +2,22 @@
 
 //! Resolvable private addresses (Core 6.3 Vol 6 Part B §1.3.2.2).
 
-use crate::Address;
-
-/// The security function e (Vol 3 Part H §2.2.1): AES-128 encryption of one
-/// block, key and block most significant octet first.
-pub trait Aes128 {
-    /// Encrypt `block` in place.
-    fn encrypt(&mut self, key: &[u8; 16], block: &mut [u8; 16]);
-}
+use crate::{Address, Crypto};
+use serde::{Deserialize, Serialize};
 
 /// The random address hash function ah (Vol 3 Part H §2.2.2).
-pub fn ah(aes: &mut impl Aes128, irk: &[u8; 16], prand: [u8; 3]) -> [u8; 3] {
+pub fn ah(crypto: &mut impl Crypto, irk: &[u8; 16], prand: [u8; 3]) -> [u8; 3] {
     let mut block = [0; 16];
     block[13..].copy_from_slice(&prand);
-    aes.encrypt(irk, &mut block);
+    crypto.encrypt(irk, &mut block);
     [block[13], block[14], block[15]]
 }
 
 /// Whether `address` is a resolvable private address made with `irk` (most
 /// significant octet first).
-pub fn resolves(aes: &mut impl Aes128, irk: &[u8; 16], address: &Address) -> bool {
+pub fn resolves(crypto: &mut impl Crypto, irk: &[u8; 16], address: &Address) -> bool {
     let b = address.bytes;
-    is_resolvable(address) && ah(aes, irk, [b[5], b[4], b[3]]) == [b[2], b[1], b[0]]
+    is_resolvable(address) && ah(crypto, irk, [b[5], b[4], b[3]]) == [b[2], b[1], b[0]]
 }
 
 /// The two most significant bits of prand are 0b01.
@@ -31,8 +25,9 @@ fn is_resolvable(address: &Address) -> bool {
     address.random && address.bytes[5] >> 6 == 0b01
 }
 
-/// One device, known by its address or by its IRK.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One device, known by its address or by the IRK its resolvable private
+/// addresses are made with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Identity {
     /// Least significant octet first; random or public alike.
     Address([u8; 6]),
@@ -60,7 +55,7 @@ impl IdentityMatch {
     }
 
     /// Whether `address` is the identity's.
-    pub fn matches(&mut self, aes: &mut impl Aes128, address: &Address) -> bool {
+    pub fn matches(&mut self, crypto: &mut impl Crypto, address: &Address) -> bool {
         let irk = match self.identity {
             Identity::Address(bytes) => return address.bytes == bytes,
             Identity::Irk(irk) => irk,
@@ -76,7 +71,7 @@ impl IdentityMatch {
         {
             return *resolved;
         }
-        let resolved = resolves(aes, &irk, address);
+        let resolved = resolves(crypto, &irk, address);
         self.seen[self.next] = Some((address.bytes, resolved));
         self.next = (self.next + 1) % self.seen.len();
         resolved
@@ -86,16 +81,7 @@ impl IdentityMatch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aes::cipher::{BlockCipherEncrypt, KeyInit};
-
-    struct SoftAes(usize);
-
-    impl Aes128 for SoftAes {
-        fn encrypt(&mut self, key: &[u8; 16], block: &mut [u8; 16]) {
-            self.0 += 1;
-            aes::Aes128::new(key.into()).encrypt_block(block.into());
-        }
-    }
+    use crate::crypto::SoftCrypto;
 
     // Vol 3 Part H Appendix D.7.
     const IRK: [u8; 16] = [
@@ -106,7 +92,7 @@ mod tests {
     #[test]
     fn ah_matches_the_sample_data() {
         assert_eq!(
-            ah(&mut SoftAes(0), &IRK, [0x70, 0x81, 0x94]),
+            ah(&mut SoftCrypto::default(), &IRK, [0x70, 0x81, 0x94]),
             [0x0d, 0xfb, 0xaa]
         );
     }
@@ -122,13 +108,13 @@ mod tests {
             bytes: [0xab, 0xfb, 0x0d, 0x94, 0x81, 0x70],
             random: true,
         };
-        let mut aes = SoftAes(0);
+        let mut aes = SoftCrypto::default();
         let mut m = IdentityMatch::new(Identity::Irk(IRK));
         for _ in 0..3 {
             assert!(m.matches(&mut aes, &rpa));
             assert!(!m.matches(&mut aes, &other));
         }
-        assert_eq!(aes.0, 2);
+        assert_eq!(aes.aes_calls, 2);
         // Public, or not a resolvable private address: no AES needed.
         assert!(!m.matches(
             &mut aes,
@@ -142,6 +128,6 @@ mod tests {
             random: true,
         };
         assert!(!m.matches(&mut aes, &static_random));
-        assert_eq!(aes.0, 2);
+        assert_eq!(aes.aes_calls, 2);
     }
 }

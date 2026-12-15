@@ -2,11 +2,14 @@
 
 //! Choosing which advertising channel packets to keep.
 
-use crate::{AdvPdu, AdvPduType, Aes128, AuxPduType, AuxTypes, Identity, IdentityMatch, Phy};
+use serde::{Deserialize, Serialize};
+
+use crate::aux::AuxTypes;
+use crate::{AdvPdu, AdvPduType, Crypto, Identity, IdentityMatch, RxPhy};
 
 /// An advertising channel PDU type, primary and secondary channel ones told
 /// apart. `AUX_SYNC_IND` counts as `AUX_ADV_IND`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[allow(missing_docs)]
 pub enum AdvKind {
     AdvInd,
@@ -45,8 +48,9 @@ impl AdvKind {
     ];
 
     /// The kind of `adv`, received on `channel`; `aux` as [`AuxTypes`] tells
-    /// it for a secondary channel PDU of the `ADV_EXT_IND` type.
-    pub fn of(adv: &AdvPdu<'_>, channel: u8, aux: Option<AuxPduType>) -> Option<Self> {
+    /// it for a secondary channel PDU of the `ADV_EXT_IND` type. `None` for a
+    /// reserved type.
+    fn of(adv: &AdvPdu<'_>, channel: u8, aux: Option<Self>) -> Option<Self> {
         let secondary = channel <= 36;
         Some(match adv.pdu_type {
             AdvPduType::AdvInd => Self::AdvInd,
@@ -58,11 +62,7 @@ impl AdvKind {
             AdvPduType::ConnectInd if secondary => Self::AuxConnectReq,
             AdvPduType::ConnectInd => Self::ConnectInd,
             AdvPduType::AdvScanInd => Self::AdvScanInd,
-            AdvPduType::AdvExtInd if secondary => match aux {
-                Some(AuxPduType::AuxChainInd) => Self::AuxChainInd,
-                Some(AuxPduType::AuxScanRsp) => Self::AuxScanRsp,
-                _ => Self::AuxAdvInd,
-            },
+            AdvPduType::AdvExtInd if secondary => aux.unwrap_or(Self::AuxAdvInd),
             AdvPduType::AdvExtInd => Self::AdvExtInd,
             AdvPduType::AuxConnectRsp => Self::AuxConnectRsp,
             AdvPduType::Reserved(_) => return None,
@@ -115,9 +115,7 @@ pub struct AdvPacket<'a> {
     /// Link Layer channel index.
     pub channel: u8,
     /// PHY it arrived on.
-    pub phy: Phy,
-    /// LE Coded with S=8.
-    pub coded_s8: bool,
+    pub phy: RxPhy,
     /// Start of the packet.
     pub t_ns: u64,
     /// Signal strength.
@@ -129,6 +127,8 @@ pub struct AdvPacket<'a> {
 pub struct Decision {
     /// Keep the packet.
     pub keep: bool,
+    /// What it is; `None` for a reserved type or an empty PDU.
+    pub kind: Option<AdvKind>,
     /// Its AuxPtr may lead to a kept packet.
     pub follow_aux: bool,
 }
@@ -146,14 +146,21 @@ pub struct AdvFilter {
     aux: AuxTypes,
 }
 
+/// Keeps everything.
+impl Default for AdvFilter {
+    fn default() -> Self {
+        Self::new(i8::MIN, Self::ALL_KINDS, [])
+    }
+}
+
 impl AdvFilter {
-    /// Every [`AdvKind`].
-    pub const ALL_KINDS: u16 = (1 << AdvKind::ALL.len()) - 1;
+    /// Every PDU, also of the reserved types, which have no [`AdvKind`].
+    pub const ALL_KINDS: u16 = u16::MAX;
 
     /// Keep packets at least `min_rssi_dbm` strong, of a kind in `kinds` (by
-    /// [`AdvKind::bit`]), carrying one of `identities` in any address field
-    /// (all packets if there are none). Identities past
-    /// [`MAX_IDENTITIES`] are ignored.
+    /// [`AdvKind::bit`], or [`AdvFilter::ALL_KINDS`]), carrying one of
+    /// `identities` in any address field (all packets if there are none).
+    /// Identities past [`MAX_IDENTITIES`] are ignored.
     pub fn new(
         min_rssi_dbm: i8,
         kinds: u16,
@@ -178,38 +185,41 @@ impl AdvFilter {
     /// before. An extended advertising PDU without an address is kept by
     /// an ADI learnt from one with, so the first ADV_EXT_IND after a data
     /// change (new DID) is left out.
-    pub fn decide(&mut self, aes: &mut impl Aes128, packet: &AdvPacket<'_>) -> Decision {
+    pub fn decide(&mut self, crypto: &mut impl Crypto, packet: &AdvPacket<'_>) -> Decision {
         let Some(adv) = AdvPdu::parse(packet.pdu) else {
             let unfiltered = self.identities[0].is_none() && self.kinds == Self::ALL_KINDS;
             return Decision {
                 keep: unfiltered && packet.rssi_dbm >= self.min_rssi_dbm,
+                kind: None,
                 follow_aux: false,
             };
         };
         let aux = if packet.crc_ok {
-            self.aux.on_packet(
-                &adv,
-                packet.channel,
-                packet.phy,
-                packet.coded_s8,
-                packet.t_ns,
-            )
+            self.aux
+                .on_packet(&adv, packet.channel, packet.phy, packet.t_ns)
         } else {
             None
         };
-        let (identified, addressed) = self.identify(aes, &adv, packet.crc_ok);
+        let (identified, addressed) = self.identify(crypto, &adv, packet.crc_ok);
         let kind = AdvKind::of(&adv, packet.channel, aux);
         Decision {
             keep: identified
                 && packet.rssi_dbm >= self.min_rssi_dbm
-                && kind.is_some_and(|k| self.kinds & k.bit() != 0),
+                && (self.kinds == Self::ALL_KINDS
+                    || kind.is_some_and(|k| self.kinds & k.bit() != 0)),
+            kind,
             follow_aux: identified || !addressed,
         }
     }
 
     /// Whether `adv` is one of the identities', and whether it carries an
     /// address at all.
-    fn identify(&mut self, aes: &mut impl Aes128, adv: &AdvPdu<'_>, learn: bool) -> (bool, bool) {
+    fn identify(
+        &mut self,
+        crypto: &mut impl Crypto,
+        adv: &AdvPdu<'_>,
+        learn: bool,
+    ) -> (bool, bool) {
         let addresses = [adv.adv_address(), adv.peer_address()];
         let addressed = addresses.iter().any(Option::is_some);
         if self.identities[0].is_none() {
@@ -219,7 +229,7 @@ impl AdvFilter {
         let mut identified = false;
         for address in addresses.iter().flatten() {
             for m in self.identities.iter_mut().flatten() {
-                identified |= m.matches(aes, address);
+                identified |= m.matches(crypto, address);
             }
         }
         if identified {
@@ -237,16 +247,8 @@ impl AdvFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::SoftCrypto;
     use std::vec::Vec;
-
-    /// Matching addresses only: no IRK, so no AES.
-    struct NoAes;
-
-    impl Aes128 for NoAes {
-        fn encrypt(&mut self, _: &[u8; 16], _: &mut [u8; 16]) {
-            unreachable!("no IRK given");
-        }
-    }
 
     const A: [u8; 6] = [1, 2, 3, 4, 5, 6];
     const B: [u8; 6] = [9, 8, 7, 6, 5, 4];
@@ -256,8 +258,7 @@ mod tests {
             pdu,
             crc_ok: true,
             channel,
-            phy: Phy::Le1M,
-            coded_s8: false,
+            phy: RxPhy::Le1M,
             t_ns: 0,
             rssi_dbm,
         }
@@ -288,14 +289,24 @@ mod tests {
     }
 
     fn keeps(filter: &mut AdvFilter, packet: &AdvPacket<'_>) -> bool {
-        filter.decide(&mut NoAes, packet).keep
+        filter.decide(&mut SoftCrypto::default(), packet).keep
     }
 
     #[test]
     fn an_empty_filter_keeps_everything() {
-        let mut f = AdvFilter::new(i8::MIN, AdvFilter::ALL_KINDS, []);
+        let mut f = AdvFilter::default();
         assert!(keeps(&mut f, &packet(&legacy(0x00, &[A]), 37, -100)));
         assert!(keeps(&mut f, &packet(&[0x00], 37, -100)));
+        assert!(keeps(&mut f, &packet(&legacy(0x09, &[]), 37, -100)));
+    }
+
+    #[test]
+    fn a_choice_of_kinds_leaves_out_what_has_none() {
+        let kinds = AdvKind::ALL.iter().fold(0, |bits, k| bits | k.bit());
+        let mut f = AdvFilter::new(i8::MIN, kinds, []);
+        assert!(keeps(&mut f, &packet(&legacy(0x00, &[A]), 37, 0)));
+        assert!(!keeps(&mut f, &packet(&[0x00], 37, 0)));
+        assert!(!keeps(&mut f, &packet(&legacy(0x09, &[]), 37, 0)));
     }
 
     #[test]
@@ -331,11 +342,15 @@ mod tests {
         let mut f = AdvFilter::new(i8::MIN, AdvFilter::ALL_KINDS, [Identity::Address(A)]);
         let mine = 0x1234;
         // Before the AUX_ADV_IND with AdvA, its ADI is unknown.
-        let ext_ind = f.decide(&mut NoAes, &packet(&extended(None, mine), 37, 0));
+        let ext_ind = f.decide(
+            &mut SoftCrypto::default(),
+            &packet(&extended(None, mine), 37, 0),
+        );
         assert_eq!(
             ext_ind,
             Decision {
                 keep: false,
+                kind: Some(AdvKind::AdvExtInd),
                 follow_aux: true
             }
         );
@@ -343,11 +358,15 @@ mod tests {
         assert!(keeps(&mut f, &packet(&extended(None, mine), 37, 0)));
         assert!(!keeps(&mut f, &packet(&extended(None, 0x1235), 37, 0)));
         // Another advertiser's: not even its AuxPtr is worth following.
-        let other = f.decide(&mut NoAes, &packet(&extended(Some(B), mine), 37, 0));
+        let other = f.decide(
+            &mut SoftCrypto::default(),
+            &packet(&extended(Some(B), mine), 37, 0),
+        );
         assert_eq!(
             other,
             Decision {
                 keep: false,
+                kind: Some(AdvKind::AdvExtInd),
                 follow_aux: false
             }
         );
@@ -363,6 +382,24 @@ mod tests {
         };
         assert!(keeps(&mut f, &bad));
         assert!(!keeps(&mut f, &packet(&extended(None, 0x1234), 37, 0)));
+    }
+
+    #[test]
+    fn a_packet_is_told_apart_by_those_left_out_too() {
+        let mut f = AdvFilter::new(i8::MIN, AdvKind::AuxScanRsp.bit(), []);
+        let request = legacy(0x03, &[B, A]);
+        assert!(!keeps(&mut f, &packet(&request, 5, 0)));
+        // After the request's 14 octets, 160 µs on air, and T_IFS.
+        let response = extended(Some(A), 0x1234);
+        let response = AdvPacket {
+            t_ns: 310_000,
+            ..packet(&response, 5, 0)
+        };
+        let decision = f.decide(&mut SoftCrypto::default(), &response);
+        assert_eq!(
+            (decision.keep, decision.kind),
+            (true, Some(AdvKind::AuxScanRsp))
+        );
     }
 
     #[test]

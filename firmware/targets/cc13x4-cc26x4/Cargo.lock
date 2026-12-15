@@ -385,6 +385,7 @@ name = "simplelink-rf"
 version = "0.1.0"
 dependencies = [
  "simplelink-sys",
+ "sniff-ble",
  "sniff-radio",
 ]
 
@@ -419,6 +420,9 @@ dependencies = [
 [[package]]
 name = "sniff-ble"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "sniff-proto"
@@ -426,11 +430,15 @@ version = "0.1.0"
 dependencies = [
  "postcard",
  "serde",
+ "sniff-ble",
 ]
 
 [[package]]
 name = "sniff-radio"
 version = "0.1.0"
+dependencies = [
+ "sniff-ble",
+]
 
 [[package]]
 name = "syn"

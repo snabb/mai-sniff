@@ -435,10 +435,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "crc",
  "ctrlc",
+ "gpiocdev",
+ "ihex",
+ "object",
+ "serialport",
  "sniff-ble",
- "sniff-host",
  "sniff-proto",
+ "thiserror",
 ]
 
 [[package]]
@@ -600,20 +605,7 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "ccm",
-]
-
-[[package]]
-name = "sniff-host"
-version = "0.1.0"
-dependencies = [
- "crc",
- "gpiocdev",
- "ihex",
- "object",
- "serialport",
- "sniff-ble",
- "sniff-proto",
- "thiserror",
+ "serde",
 ]
 
 [[package]]
@@ -623,6 +615,7 @@ dependencies = [
  "heapless",
  "postcard",
  "serde",
+ "sniff-ble",
 ]
 
 [[package]]

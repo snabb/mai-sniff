@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use serde::{Deserialize, Serialize};
+use sniff_ble::{AdvFilter, AdvKind, Crypt, Direction, Identity, MAX_IDENTITIES, Phy, RxPhy};
 
 /// Bumped on any incompatible change to the messages below.
-pub const PROTO_VERSION: u16 = 12;
+pub const PROTO_VERSION: u16 = 13;
 
 /// Host to device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,11 +84,7 @@ pub struct BleRx {
     /// advertising channels).
     pub channel: u8,
     /// PHY to listen on.
-    pub phy: BlePhy,
-    /// Access address to sync on.
-    pub access_address: u32,
-    /// CRC initial value, 24 bits.
-    pub crc_init: u32,
+    pub phy: Phy,
     /// Follow AuxPtr fields to the secondary channel packets of extended
     /// advertising, then come back.
     pub follow_aux: bool,
@@ -101,7 +98,7 @@ pub struct BleRx {
     /// Follow this advertiser from channel to channel through each of its
     /// advertising events, from 37 up, rather than hopping; and only its
     /// connections.
-    pub target: Option<BleTarget>,
+    pub target: Option<Identity>,
     /// Decrypt followed connections with this Long Term Key, most
     /// significant octet first.
     pub ltk: Option<[u8; 16]>,
@@ -113,29 +110,21 @@ pub struct BleRx {
     /// Keep only advertising channel PDUs that carry one of these in an
     /// address field (AdvA, TargetA, ScanA, InitA), or extended advertising
     /// PDUs without one that share an ADI with such a PDU; none keeps all.
-    pub addresses: [Option<BleTarget>; BleRx::MAX_ADDRESSES],
-    /// Advertising channel PDU kinds to keep, bit n for the nth
-    /// `sniff_ble::AdvKind`.
+    pub addresses: [Option<Identity>; MAX_IDENTITIES],
+    /// Advertising channel PDU kinds to keep, by
+    /// [`AdvKind::bit`](sniff_ble::AdvKind::bit), or
+    /// [`AdvFilter::ALL_KINDS`].
     pub adv_kinds: u16,
     /// Antenna; `None` is the onboard one. Ignored on boards without a switch.
     pub antenna: Option<Antenna>,
 }
 
 impl BleRx {
-    /// Access address of advertising channel packets.
-    pub const ADVERTISING_ACCESS_ADDRESS: u32 = 0x8e89_bed6;
-    /// CRC initial value of advertising channel packets.
-    pub const ADVERTISING_CRC_INIT: u32 = 0x55_5555;
-    /// The most [`BleRx::addresses`].
-    pub const MAX_ADDRESSES: usize = 8;
-
-    /// Primary advertising channel `channel` on `phy`.
-    pub const fn advertising(channel: u8, phy: BlePhy) -> Self {
+    /// Advertising on `channel` and `phy`.
+    pub const fn advertising(channel: u8, phy: Phy) -> Self {
         Self {
             channel,
             phy,
-            access_address: Self::ADVERTISING_ACCESS_ADDRESS,
-            crc_init: Self::ADVERTISING_CRC_INIT,
             follow_aux: true,
             follow_connections: true,
             hop_dwell_ms: 0,
@@ -143,56 +132,11 @@ impl BleRx {
             ltk: None,
             bad_crc: false,
             min_rssi_dbm: i8::MIN,
-            addresses: [None; Self::MAX_ADDRESSES],
-            adv_kinds: u16::MAX,
+            addresses: [None; MAX_IDENTITIES],
+            adv_kinds: AdvFilter::ALL_KINDS,
             antenna: None,
         }
     }
-}
-
-/// An advertiser to follow or keep.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum BleTarget {
-    /// Its address, least significant octet first.
-    Address([u8; 6]),
-    /// The IRK its resolvable private addresses are made with, most
-    /// significant octet first.
-    Irk([u8; 16]),
-}
-
-/// A BLE PHY to listen on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum BlePhy {
-    /// LE 1M.
-    Le1M,
-    /// LE 2M.
-    Le2M,
-    /// LE Coded; the receiver detects S=2 or S=8 per packet.
-    LeCoded,
-}
-
-/// The PHY a packet arrived on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum BleRxPhy {
-    /// LE 1M.
-    Le1M,
-    /// LE 2M.
-    Le2M,
-    /// LE Coded, S=8 (coding indicator 0).
-    LeCodedS8,
-    /// LE Coded, S=2 (coding indicator 1).
-    LeCodedS2,
-}
-
-/// Who sent a data channel packet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum BleDirection {
-    /// Not a connection packet, or the event's first packet was missed.
-    Unknown,
-    /// Central to peripheral.
-    CentralToPeripheral,
-    /// Peripheral to central.
-    PeripheralToCentral,
 }
 
 /// Device to host.
@@ -246,32 +190,24 @@ pub struct BlePacket<'a> {
     /// Link Layer channel index.
     pub channel: u8,
     /// PHY the packet arrived on.
-    pub phy: BleRxPhy,
+    pub phy: RxPhy,
     /// Signal strength in dBm.
     pub rssi_dbm: i8,
     /// Whether the CRC matched.
     pub crc_ok: bool,
     /// Access address the receiver synced on.
     pub access_address: u32,
+    /// What an advertising channel packet is. `None` for a data channel
+    /// packet, a reserved type or an empty PDU.
+    pub kind: Option<AdvKind>,
     /// Sender, for a packet of a followed connection.
-    pub direction: BleDirection,
+    pub direction: Direction,
     /// What the payload of a data channel PDU was.
-    pub crypt: BleCrypt,
+    pub crypt: Crypt,
     /// PDU (2-byte header and payload) followed by the 3 received CRC bytes,
     /// de-whitened, in air order. A decrypted PDU holds the plaintext, its
     /// Length without the MIC; the CRC is the received one.
     pub pdu_and_crc: &'a [u8],
-}
-
-/// What the payload of a data channel PDU was on air.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum BleCrypt {
-    /// In the clear, or not known to be encrypted.
-    Plain,
-    /// Encrypted and left so.
-    Encrypted,
-    /// Encrypted, and decrypted with a valid MIC.
-    Decrypted,
 }
 
 /// A received IEEE 802.15.4 frame. The receiver does no address filtering
@@ -327,6 +263,7 @@ pub fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, CodecError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sniff_ble::ADVERTISING_ACCESS_ADDRESS;
 
     #[test]
     fn hello_round_trips() {
@@ -347,12 +284,13 @@ mod tests {
         let packet = DeviceMessage::BlePacket(BlePacket {
             timestamp_ns: 123_456_789_250,
             channel: 37,
-            phy: BleRxPhy::LeCodedS2,
+            phy: RxPhy::LeCodedS2,
             rssi_dbm: -87,
             crc_ok: true,
-            access_address: BleRx::ADVERTISING_ACCESS_ADDRESS,
-            direction: BleDirection::Unknown,
-            crypt: BleCrypt::Plain,
+            access_address: ADVERTISING_ACCESS_ADDRESS,
+            kind: Some(AdvKind::AdvInd),
+            direction: Direction::Unknown,
+            crypt: Crypt::Plain,
             pdu_and_crc: &pdu,
         });
         let mut buf = [0u8; 64];
@@ -366,12 +304,13 @@ mod tests {
         let packet = DeviceMessage::BlePacket(BlePacket {
             timestamp_ns: u64::MAX,
             channel: 39,
-            phy: BleRxPhy::Le2M,
+            phy: RxPhy::Le2M,
             rssi_dbm: i8::MIN,
             crc_ok: false,
             access_address: u32::MAX,
-            direction: BleDirection::PeripheralToCentral,
-            crypt: BleCrypt::Plain,
+            kind: Some(AdvKind::AuxConnectRsp),
+            direction: Direction::PeripheralToCentral,
+            crypt: Crypt::Plain,
             pdu_and_crc: &pdu,
         });
         let mut buf = [0u8; crate::MAX_MESSAGE_LEN];
@@ -382,14 +321,14 @@ mod tests {
     fn largest_start_ble_round_trips() {
         let message = HostMessage::StartBle(BleRx {
             hop_dwell_ms: u16::MAX,
-            target: Some(BleTarget::Irk([0xff; 16])),
+            target: Some(Identity::Irk([0xff; 16])),
             ltk: Some([0xff; 16]),
             bad_crc: true,
             min_rssi_dbm: -70,
-            addresses: [Some(BleTarget::Irk([0xff; 16])); BleRx::MAX_ADDRESSES],
+            addresses: [Some(Identity::Irk([0xff; 16])); MAX_IDENTITIES],
             adv_kinds: 0x2a,
             antenna: Some(Antenna::External),
-            ..BleRx::advertising(39, BlePhy::LeCoded)
+            ..BleRx::advertising(39, Phy::LeCoded)
         });
         let mut buf = [0u8; crate::MAX_MESSAGE_LEN];
         let bytes = encode(&message, &mut buf).unwrap();
@@ -410,16 +349,5 @@ mod tests {
         let mut buf = [0u8; crate::MAX_MESSAGE_LEN];
         let bytes = encode(&packet, &mut buf).unwrap();
         assert_eq!(decode::<DeviceMessage>(bytes).unwrap(), packet);
-    }
-
-    #[test]
-    fn trailing_bytes_still_decode_the_message() {
-        // postcard ignores trailing input; framing delimits messages instead.
-        let mut buf = [0u8; 8];
-        let len = encode(&HostMessage::GetHello, &mut buf).unwrap().len();
-        assert_eq!(
-            decode::<HostMessage>(&buf[..len]).unwrap(),
-            HostMessage::GetHello
-        );
     }
 }

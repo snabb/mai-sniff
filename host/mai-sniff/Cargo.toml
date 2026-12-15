@@ -9,8 +9,15 @@ publish.workspace = true
 
 [dependencies]
 sniff-ble.workspace = true
-sniff-host.workspace = true
 sniff-proto.workspace = true
-ctrlc.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+crc.workspace = true
+ctrlc.workspace = true
+ihex.workspace = true
+object.workspace = true
+serialport.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpiocdev.workspace = true

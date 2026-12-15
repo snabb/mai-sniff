@@ -2,8 +2,18 @@
 
 //! `mai-sniff`: flash and drive the sniffer dongle.
 
+mod board;
+mod bsl;
 mod capture;
+mod chip;
+mod device;
 mod extcap;
+mod flash;
+mod gbl;
+mod gecko;
+mod gpio;
+mod image;
+mod pcap;
 mod scan;
 mod wpan;
 
@@ -11,13 +21,14 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use board::{Board, Dongle, Gecko, Loader, Probe, Rom};
 use clap::{Parser, Subcommand};
-use sniff_host::board::{self, Board, Dongle, Gecko, Loader, Probe, Rom};
-use sniff_host::device::Device;
-use sniff_host::flash::{DEFAULT_BAUD, Session, check};
-use sniff_host::gbl::{self, Gbl};
-use sniff_host::gecko::{Bootloader, Port};
-use sniff_host::image::FlashImage;
+use device::Device;
+use flash::{DEFAULT_BAUD, Session, check};
+use gbl::Gbl;
+use gecko::{Bootloader, Port};
+use image::FlashImage;
+use sniff_ble::{AdvKind, Identity, Phy};
 use sniff_proto::Antenna;
 
 #[derive(Parser)]
@@ -464,10 +475,10 @@ fn parse_key(s: &str) -> Result<[u8; 16], String> {
 }
 
 /// An address as [`parse_address`], or an IRK as [`parse_key`].
-fn parse_identity(s: &str) -> Result<sniff_proto::BleTarget, String> {
+fn parse_identity(s: &str) -> Result<Identity, String> {
     parse_address(s)
-        .map(sniff_proto::BleTarget::Address)
-        .or_else(|_| parse_key(s).map(sniff_proto::BleTarget::Irk))
+        .map(Identity::Address)
+        .or_else(|_| parse_key(s).map(Identity::Irk))
         .map_err(|_| {
             format!("{s} is neither an address like aa:bb:cc:dd:ee:ff nor a key of 32 hex digits")
         })
@@ -479,6 +490,16 @@ fn parse_antenna(s: &str) -> Result<Antenna, String> {
         "onboard" => Ok(Antenna::Onboard),
         "external" => Ok(Antenna::External),
         _ => Err(format!("{s} is not onboard or external")),
+    }
+}
+
+/// A PHY, `1m`, `2m` or `coded`.
+fn parse_phy(s: &str) -> Result<Phy, String> {
+    match s {
+        "1m" => Ok(Phy::Le1M),
+        "2m" => Ok(Phy::Le2M),
+        "coded" => Ok(Phy::LeCoded),
+        _ => Err(format!("{s} is not 1m, 2m or coded")),
     }
 }
 
@@ -495,9 +516,9 @@ fn check_antenna(board: &Board, antenna: Option<Antenna>) -> Result<()> {
 }
 
 /// An advertising channel PDU type name, as `ADV_IND`.
-fn parse_adv_kind(s: &str) -> Result<sniff_ble::AdvKind, String> {
-    sniff_ble::AdvKind::from_name(s).ok_or_else(|| {
-        let names: Vec<_> = sniff_ble::AdvKind::ALL.iter().map(|k| k.name()).collect();
+fn parse_adv_kind(s: &str) -> Result<AdvKind, String> {
+    AdvKind::from_name(s).ok_or_else(|| {
+        let names: Vec<_> = AdvKind::ALL.iter().map(|k| k.name()).collect();
         format!("{s} is not one of {}", names.join(", "))
     })
 }

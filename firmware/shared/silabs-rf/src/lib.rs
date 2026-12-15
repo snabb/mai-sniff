@@ -15,10 +15,8 @@ use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use critical_section::Mutex;
 use silabs_sys as sys;
-use sniff_ble::rf_channel;
-use sniff_radio::{
-    BleConfig, BlePacket, BlePhy, BleRxPhy, BleWindow, Config, Counters, Ieee802154Packet, Packet,
-};
+use sniff_ble::{Phy, RxPhy, rf_channel};
+use sniff_radio::{BleConfig, BlePacket, BleWindow, Config, Counters, Ieee802154Packet, Packet};
 
 /// Packets the callback can hold for the main loop. A burst arrives faster
 /// than one packet's UART time, so this absorbs bursts rather than sustained
@@ -121,7 +119,7 @@ static SHARED: Mutex<RefCell<Shared>> = Mutex::new(RefCell::new(Shared::new()));
 /// What a packet was received as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Rx {
-    Ble(BlePhy),
+    Ble(Phy),
     Ieee802154,
 }
 
@@ -143,7 +141,7 @@ struct Slot {
 #[derive(Debug, Clone, Copy)]
 struct Window {
     channel: u8,
-    phy: BlePhy,
+    phy: Phy,
     access_address: u32,
     crc_init: u32,
     start_us: u32,
@@ -161,7 +159,7 @@ impl Windows {
     const fn new() -> Self {
         const W: Window = Window {
             channel: 0,
-            phy: BlePhy::Le1M,
+            phy: Phy::Le1M,
             access_address: 0,
             crc_init: 0,
             start_us: 0,
@@ -193,7 +191,7 @@ impl Windows {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Protocol {
     None,
-    Ble(BlePhy),
+    Ble(Phy),
     Ieee802154,
 }
 
@@ -252,7 +250,7 @@ impl Shared {
     unsafe fn load_ble(
         &mut self,
         h: sys::sl_rail_handle_t,
-        phy: BlePhy,
+        phy: Phy,
         access_address: u32,
         crc_init: u32,
         channel: u8,
@@ -269,10 +267,10 @@ impl Shared {
                     return false;
                 }
                 let status = match phy {
-                    BlePhy::Le1M => sys::sl_rail_ble_config_phy_1_mbps(h),
-                    BlePhy::Le2M => sys::sl_rail_ble_config_phy_2_mbps(h),
+                    Phy::Le1M => sys::sl_rail_ble_config_phy_1_mbps(h),
+                    Phy::Le2M => sys::sl_rail_ble_config_phy_2_mbps(h),
                     // Either coding receives both; each packet says which.
-                    BlePhy::LeCoded => sys::sl_rail_ble_config_phy_coded(
+                    Phy::LeCoded => sys::sl_rail_ble_config_phy_coded(
                         h,
                         sys::SL_RAIL_BLE_CODING_125_KBPS as sys::sl_rail_ble_coding_t,
                     ),
@@ -568,7 +566,6 @@ impl Clock {
 pub struct Radio {
     handle: sys::sl_rail_handle_t,
     clock: Clock,
-    config: Option<Config>,
 }
 
 impl Radio {
@@ -602,7 +599,6 @@ impl Radio {
         Self {
             handle,
             clock: Clock { last_us: 0 },
-            config: None,
         }
     }
 
@@ -641,10 +637,8 @@ impl Radio {
             return false;
         };
         self.stop_gracefully();
-        let config = Config::Ble(next);
-        self.config = Some(config);
         self.with(|s, h| {
-            s.running = Some(config);
+            s.running = Some(Config::Ble(next));
             s.label = None;
             // SAFETY: RAIL calls with the handle; the radio is idle.
             unsafe { s.start_continuous(h) };
@@ -698,7 +692,6 @@ impl sniff_radio::Radio for Radio {
         // stopped. Stopping in a critical section of its own lets that
         // happen before there is a new label to put on it.
         self.stop();
-        self.config = Some(config);
         self.with(|s, h| {
             s.running = Some(config);
             s.counters = Counters::default();
@@ -782,7 +775,6 @@ impl sniff_radio::Radio for Radio {
     }
 
     fn energy_scan(&mut self, channel: u8, duration_us: u32) -> Option<i8> {
-        self.config = None;
         let h = self.handle;
         let started = self.with(|s, h| {
             // SAFETY: RAIL calls with the handle.
@@ -817,10 +809,6 @@ impl sniff_radio::Radio for Radio {
         self.with(|s, _| s.running.is_some())
     }
 
-    fn config(&self) -> Option<&Config> {
-        self.config.as_ref()
-    }
-
     fn next_packet<R>(&mut self, f: impl FnOnce(&Packet<'_>) -> R) -> Option<R> {
         let mut f = Some(f);
         loop {
@@ -840,10 +828,10 @@ impl sniff_radio::Radio for Radio {
                         timestamp_ns,
                         channel: slot.channel,
                         phy: match phy {
-                            BlePhy::Le1M => BleRxPhy::Le1M,
-                            BlePhy::Le2M => BleRxPhy::Le2M,
-                            BlePhy::LeCoded if slot.sub_phy_id == 0 => BleRxPhy::LeCodedS2,
-                            BlePhy::LeCoded => BleRxPhy::LeCodedS8,
+                            Phy::Le1M => RxPhy::Le1M,
+                            Phy::Le2M => RxPhy::Le2M,
+                            Phy::LeCoded if slot.sub_phy_id == 0 => RxPhy::LeCodedS2,
+                            Phy::LeCoded => RxPhy::LeCodedS8,
                         },
                         rssi_dbm: slot.rssi_dbm,
                         crc_ok: slot.crc_ok,

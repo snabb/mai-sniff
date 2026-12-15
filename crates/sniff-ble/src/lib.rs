@@ -14,14 +14,17 @@ mod adv;
 mod aux;
 mod channel;
 mod conn;
+mod crypto;
 mod encryption;
 mod filter;
+mod phy;
 mod privacy;
 
 pub use adv::*;
-pub use aux::*;
 pub use channel::*;
 pub use conn::*;
+pub use crypto::Crypto;
 pub use encryption::*;
 pub use filter::*;
+pub use phy::*;
 pub use privacy::*;

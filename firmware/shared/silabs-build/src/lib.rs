@@ -2,11 +2,11 @@
 
 //! Build-script support for the Silicon Labs crates.
 //!
-//! A board's build script calls [`compile`] with its part and its
-//! slc-generated configuration headers: the SDK's platform sources and the C
-//! glue behind silabs-sys's `silabs_*` functions depend on both. silabs-sys
-//! itself (RAIL bindings, librail, the vector table) depends only on the
-//! family, so boards with different parts or configurations share one
+//! A board's build script calls [`compile`] with its part, the slc-generated
+//! configuration headers and its crystal's tuning: the SDK's platform sources
+//! and the C glue behind silabs-sys's `silabs_*` functions depend on all
+//! three. silabs-sys itself (RAIL bindings, librail, the vector table)
+//! depends only on the family, so boards with different parts share one
 //! workspace.
 //!
 //! The SDK is not vendored: `SIMPLICITY_SDK_DIR` must point at Simplicity SDK
@@ -257,10 +257,10 @@ pub fn defines(part: &Part) -> Vec<(&'static str, &'static str)> {
 }
 
 /// Compiles the SDK's platform sources and the C glue for `part` against the
-/// board's slc-generated headers in `config` (relative to the calling
-/// package), and links them into the calling package. Call from a board's
-/// build script.
-pub fn compile(part: &Part, config: impl AsRef<Path>) {
+/// slc-generated headers in `config` (relative to the calling package), with
+/// `hfxo_ctune` as the board's HFXO load capacitance setting, and links them
+/// into the calling package. Call from a board's build script.
+pub fn compile(part: &Part, config: impl AsRef<Path>, hfxo_ctune: u8) {
     let sdk = sdk();
     let config = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join(config);
     println!("cargo:rerun-if-changed={}", config.display());
@@ -282,6 +282,11 @@ pub fn compile(part: &Part, config: impl AsRef<Path>) {
     for (name, value) in defines(part) {
         build.define(name, Some(value));
     }
+    // Takes precedence over the configuration header's value.
+    build.define(
+        "SL_CLOCK_MANAGER_HFXO_CTUNE",
+        Some(hfxo_ctune.to_string().as_str()),
+    );
     for flag in CFLAGS {
         build.flag(flag);
     }

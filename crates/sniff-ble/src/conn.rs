@@ -4,8 +4,11 @@
 //! selection, the LL control PDUs that move a connection, and a follower
 //! that predicts each connection event from the packets heard.
 
+use crate::Crypto;
 use crate::adv::{Address, AdvPdu, AdvPduType};
-use crate::encryption::{Crypt, Crypto, Encryption};
+use crate::encryption::{Crypt, Encryption};
+use crate::phy::Phy;
+use serde::{Deserialize, Serialize};
 
 /// 1.25 ms, the unit of connection timing parameters.
 const UNIT_NS: u64 = 1_250_000;
@@ -224,55 +227,6 @@ impl Advertisers {
     }
 }
 
-/// A PHY a connection runs on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Phy {
-    /// LE 1M.
-    Le1M,
-    /// LE 2M.
-    Le2M,
-    /// LE Coded.
-    LeCoded,
-}
-
-impl Phy {
-    /// From an LL_PHY_UPDATE_IND field: the lowest set bit, `None` for 0.
-    fn from_bits(bits: u8) -> Option<Self> {
-        match bits.trailing_zeros() {
-            0 => Some(Self::Le1M),
-            1 => Some(Self::Le2M),
-            2 => Some(Self::LeCoded),
-            _ => None,
-        }
-    }
-
-    /// Preamble and access address: how long after a packet starts the
-    /// receiver syncs.
-    pub fn sync_ns(self) -> u64 {
-        match self {
-            Self::Le1M => 40_000,
-            Self::Le2M => 24_000,
-            Self::LeCoded => 336_000,
-        }
-    }
-}
-
-/// How long a packet with a `pdu_len`-byte PDU lasts on the air (Vol 6
-/// Part B §2.1, §2.2); LE Coded with S=8 when `s8`, else S=2.
-pub fn air_time_ns(phy: Phy, s8: bool, pdu_len: usize) -> u64 {
-    let bits = (pdu_len as u64 + 3) * 8;
-    match phy {
-        Phy::Le1M => (1 + 4 + 3 + pdu_len as u64) * 8_000,
-        Phy::Le2M => (2 + 4 + 3 + pdu_len as u64) * 4_000,
-        Phy::LeCoded => {
-            let s = if s8 { 8 } else { 2 };
-            // Preamble, access address, CI and TERM1 at S=8, then PDU, CRC
-            // and TERM2 at S.
-            (80 + 256 + 16 + 24 + (bits + 3) * s) * 1000
-        }
-    }
-}
-
 /// An LL Control PDU this crate decodes (§2.4.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control {
@@ -439,9 +393,10 @@ impl<'a> DataPdu<'a> {
 }
 
 /// Who sent a data channel packet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Direction {
-    /// Not known: the event's first packet was not heard.
+    /// Not known: the event's first packet was not heard. Also for what is
+    /// not a data channel packet.
     Unknown,
     /// From the central.
     CentralToPeripheral,
@@ -602,16 +557,6 @@ impl Connection {
         }
     }
 
-    /// Whether the connection uses CSA #2.
-    pub fn csa2(&self) -> bool {
-        matches!(self.csa, Csa::Two { .. })
-    }
-
-    /// Connection interval in nanoseconds.
-    pub fn interval_ns(&self) -> u64 {
-        self.interval_ns
-    }
-
     /// The central's first packet of `counter` starts in this span, before
     /// widening, unless a connection update intervenes.
     fn anchor_span(&self, counter: u16) -> (u64, u64) {
@@ -687,7 +632,7 @@ impl Connection {
     }
 
     /// Account for a packet heard on the connection, from `t_ns` to
-    /// `end_ns` (see [`air_time_ns`]): re-anchor on the central's first
+    /// `end_ns` (see [`RxPhy::air_time_ns`](crate::RxPhy::air_time_ns)): re-anchor on the central's first
     /// packet of an event, and pick up updates and termination from LL
     /// Control PDUs. Returns who sent it: the central and the peripheral
     /// take turns, so the turn is lost after a packet is missed.
@@ -803,6 +748,8 @@ impl Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RxPhy;
+    use crate::crypto::SoftCrypto;
 
     fn map(bits: u64) -> ChannelMap {
         ChannelMap(bits)
@@ -891,33 +838,10 @@ mod tests {
         assert!(AdvPdu::parse(&pdu[..20]).unwrap().connect_ind().is_none());
     }
 
-    /// For connections without keys, which never decrypt.
-    struct NoKeys;
-
-    impl crate::Aes128 for NoKeys {
-        fn encrypt(&mut self, _: &[u8; 16], _: &mut [u8; 16]) {
-            unreachable!()
-        }
-    }
-
-    impl crate::Ccm for NoKeys {
-        fn decrypt(
-            &mut self,
-            _: &[u8; 16],
-            _: &[u8; 13],
-            _: u8,
-            _: &[u8],
-            _: &[u8; 4],
-            _: &mut [u8],
-        ) -> bool {
-            unreachable!()
-        }
-    }
-
     /// A good packet on LE 1M.
     fn hear(conn: &mut Connection, t: u64, pdu: &[u8]) -> Direction {
-        let end = t + air_time_ns(Phy::Le1M, false, pdu.len());
-        conn.on_packet(t, end, &mut pdu.to_vec(), true, &mut NoKeys)
+        let end = t + RxPhy::Le1M.air_time_ns(pdu.len());
+        conn.on_packet(t, end, &mut pdu.to_vec(), true, &mut SoftCrypto::default())
             .0
     }
 
@@ -1180,17 +1104,5 @@ mod tests {
         assert_eq!(d.payload, [0xaa, 0xbb]);
         let cte = DataPdu::parse(&[0x22, 1, 0x55, 0xaa]).unwrap();
         assert_eq!(cte.payload, [0xaa]);
-    }
-
-    #[test]
-    fn air_times() {
-        // CONNECT_IND on LE 1M: 1 + 4 + 36 + 3 octets.
-        assert_eq!(air_time_ns(Phy::Le1M, false, 36), 352_000);
-        assert_eq!(air_time_ns(Phy::Le2M, false, 36), 180_000);
-        // An empty PDU at S=8: 376 µs, then 5 octets and TERM2 at 64 µs a bit.
-        assert_eq!(
-            air_time_ns(Phy::LeCoded, true, 2),
-            376_000 + 43 * 64_000 / 8
-        );
     }
 }

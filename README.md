@@ -298,8 +298,8 @@ mai-sniff gbl target/thumbv8m.main-none-eabihf/release/mai-sniff-slzb-07mg24 mai
 
 This builds the SLZB-07Mg24 and XIAO MG24 firmware; `-p mai-sniff-<board>`
 builds one. Each board's build script compiles the SDK for its part, against
-the slc-generated configuration headers committed in its
-`boards/<board>/config/` directory.
+the slc-generated configuration headers committed in
+`firmware/targets/efr32xg24/config/`.
 
 `tools/ble-rig/` holds scripts for on-air tests of connection following and
 LTK decryption, using two BlueZ adapters as the devices under observation.

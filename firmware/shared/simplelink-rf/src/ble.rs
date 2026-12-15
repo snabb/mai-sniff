@@ -5,7 +5,8 @@
 use core::ptr::{addr_of, addr_of_mut, read_volatile, write_volatile};
 
 use simplelink_sys as sys;
-use sniff_radio::{BleConfig, BlePacket, BlePhy, BleRxPhy, BleWindow};
+use sniff_ble::{Phy, RxPhy};
+use sniff_radio::{BleConfig, BlePacket, BleWindow};
 
 const CRC_LEN: usize = 3;
 /// Appended after the CRC: RSSI, 2-byte BLE5 status, 4-byte timestamp.
@@ -200,9 +201,9 @@ fn fill(
     cmd.channel = config.channel;
     // whitening.bOverride = 0: the channel's standard whitening.
     cmd.phyMode.set_mainMode(match config.phy {
-        BlePhy::Le1M => 0,
-        BlePhy::Le2M => 1,
-        BlePhy::LeCoded => 2,
+        Phy::Le1M => 0,
+        Phy::Le2M => 1,
+        Phy::LeCoded => 2,
     });
     cmd.pParams = params;
     cmd.pOutput = output;
@@ -239,10 +240,10 @@ pub(crate) fn parse(element: &[u8]) -> Option<(BlePacket<'_>, u32)> {
         timestamp_ns: 0,
         channel: (status & 0x3f) as u8,
         phy: match (status >> 8) & 3 {
-            0 => BleRxPhy::Le1M,
-            1 => BleRxPhy::Le2M,
-            2 => BleRxPhy::LeCodedS8,
-            _ => BleRxPhy::LeCodedS2,
+            0 => RxPhy::Le1M,
+            1 => RxPhy::Le2M,
+            2 => RxPhy::LeCodedS8,
+            _ => RxPhy::LeCodedS2,
         },
         rssi_dbm: t[0] as i8,
         crc_ok: status & (1 << 7) == 0,

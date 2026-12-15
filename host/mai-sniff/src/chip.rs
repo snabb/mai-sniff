@@ -163,12 +163,6 @@ impl ChipInfo {
     pub fn ccfg_sector(&self) -> u32 {
         self.family.ccfg_sector(self.flash_size)
     }
-
-    /// `USER_ID.PROTOCOL`: 0x1 BLE, 0x2 RF4CE, 0x4 Zigbee/6LoWPAN,
-    /// 0x8 proprietary.
-    pub fn protocols(&self) -> u8 {
-        ((self.user_id >> 12) & 0xF) as u8
-    }
 }
 
 impl fmt::Display for ChipInfo {

@@ -14,7 +14,7 @@ use cortex_m_rt::{ExceptionFrame, exception};
 
 use simplelink_sys as sys;
 
-/// UART0 pins for [`debug_init`].
+/// UART0 pins for polled boot and fault output.
 #[derive(Clone, Copy)]
 pub struct DebugUart {
     /// RX DIO.
@@ -33,9 +33,8 @@ static mut DEBUG_PINS: Option<DebugUart> = None;
 ///
 /// # Safety
 ///
-/// Call once at boot, before interrupts are enabled, with DIOs that exist on
-/// the chip and a nonzero baud rate: driverlib checks neither.
-pub unsafe fn debug_init(uart: DebugUart) {
+/// As for [`init`], before interrupts are enabled.
+unsafe fn debug_init(uart: DebugUart) {
     // SAFETY: per the contract.
     unsafe {
         DEBUG_PINS = Some(uart);
@@ -46,7 +45,7 @@ pub unsafe fn debug_init(uart: DebugUart) {
 
 /// Polled debug output. Only valid before the UART2 driver opens UART0, or
 /// in a fault handler after [`retake`].
-pub fn debug_write(bytes: &[u8]) {
+fn debug_write(bytes: &[u8]) {
     if DEBUG_UART.load(Ordering::Acquire) {
         // SAFETY: plain polled register writes.
         unsafe { sys::simplelink_early_uart_write(bytes.as_ptr(), bytes.len()) }
@@ -54,7 +53,7 @@ pub fn debug_write(bytes: &[u8]) {
 }
 
 /// UART2 owns UART0 from now on; stop polled output until [`retake`].
-pub fn debug_release() {
+fn debug_release() {
     DEBUG_UART.store(false, Ordering::Release);
 }
 
@@ -109,8 +108,8 @@ unsafe extern "C" {
 ///
 /// # Safety
 ///
-/// Call once, first thing from the entry point; `uart` as for
-/// [`debug_init`].
+/// Call once, first thing from the entry point, with DIOs that exist on the
+/// chip and a nonzero baud rate: driverlib checks neither.
 pub unsafe fn init(uart: DebugUart) {
     // SAFETY: per the contract; interrupts are not enabled yet.
     unsafe { debug_init(uart) };
@@ -181,15 +180,13 @@ impl sniff_radio::Link for Uart {
 #[derive(Default)]
 pub struct CryptoEngine;
 
-impl sniff_ble::Aes128 for CryptoEngine {
+impl sniff_ble::Crypto for CryptoEngine {
     fn encrypt(&mut self, key: &[u8; 16], block: &mut [u8; 16]) {
         // SAFETY: the pointers are valid for 16 bytes; one caller context.
         let status = unsafe { sys::simplelink_aes128_encrypt(key.as_ptr(), block.as_mut_ptr()) };
         assert_eq!(status, 0, "AES engine error");
     }
-}
 
-impl sniff_ble::Ccm for CryptoEngine {
     fn decrypt(
         &mut self,
         key: &[u8; 16],

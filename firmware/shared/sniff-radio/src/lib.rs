@@ -6,29 +6,7 @@
 
 #![no_std]
 
-/// PHY to listen on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlePhy {
-    /// LE 1M.
-    Le1M,
-    /// LE 2M.
-    Le2M,
-    /// LE Coded; S=2 and S=8 are told apart per packet.
-    LeCoded,
-}
-
-/// PHY a packet arrived on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BleRxPhy {
-    /// LE 1M.
-    Le1M,
-    /// LE 2M.
-    Le2M,
-    /// LE Coded, S=8.
-    LeCodedS8,
-    /// LE Coded, S=2.
-    LeCodedS2,
-}
+use sniff_ble::{Phy, RxPhy};
 
 /// What to receive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +14,7 @@ pub struct BleConfig {
     /// Link Layer channel index, 0 to 39.
     pub channel: u8,
     /// PHY.
-    pub phy: BlePhy,
+    pub phy: Phy,
     /// Access address.
     pub access_address: u32,
     /// CRC initial value, 24 bits.
@@ -53,7 +31,7 @@ pub struct BleWindow {
     /// Link Layer channel index, 0 to 39.
     pub channel: u8,
     /// PHY.
-    pub phy: BlePhy,
+    pub phy: Phy,
     /// Access address.
     pub access_address: u32,
     /// CRC initial value, 24 bits.
@@ -72,7 +50,7 @@ pub struct BlePacket<'a> {
     /// Link Layer channel index.
     pub channel: u8,
     /// PHY.
-    pub phy: BleRxPhy,
+    pub phy: RxPhy,
     /// Signal strength in dBm.
     pub rssi_dbm: i8,
     /// Whether the CRC matched.
@@ -183,9 +161,6 @@ pub trait Radio {
 
     /// Whether a reception is running.
     fn is_running(&self) -> bool;
-
-    /// The configuration of the last [`Radio::start`].
-    fn config(&self) -> Option<&Config>;
 
     /// Hand the oldest received packet to `f` and free it.
     fn next_packet<R>(&mut self, f: impl FnOnce(&Packet<'_>) -> R) -> Option<R>;

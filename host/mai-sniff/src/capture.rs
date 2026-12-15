@@ -12,23 +12,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use clap::{Args, ValueEnum};
+use clap::Args;
 use sniff_ble::{
-    AdvFilter, AdvKind, AdvPdu, AdvPduType, AuxPduType, AuxPhy, AuxTypes, Control, DataPdu,
-    Encryption,
+    ADVERTISING_ACCESS_ADDRESS, AdvFilter, AdvKind, AdvPdu, AdvPduType, Control, Crypt, DataPdu,
+    Direction, Encryption, Identity, MAX_IDENTITIES, Phy, RxPhy,
 };
-use sniff_host::board::Dongle;
-use sniff_host::device::Device;
-use sniff_host::pcap::{self, linktype};
 use sniff_proto::{
-    Antenna, BleCrypt, BleDirection, BlePacket, BlePhy, BleRx, BleRxPhy, BleTarget, DeviceMessage,
-    Ieee802154Packet, Ieee802154Rx, Stats,
+    Antenna, BlePacket, BleRx, DeviceMessage, Ieee802154Packet, Ieee802154Rx, Stats,
 };
 
+use crate::board::Dongle;
+use crate::device::Device;
+use crate::pcap::{self, linktype};
 use crate::wpan;
 use crate::{
     check_antenna, parse_address, parse_adv_kind, parse_antenna, parse_identity, parse_key,
-    parse_u32,
+    parse_phy,
 };
 
 /// Options of both protocols.
@@ -85,15 +84,9 @@ pub struct BleArgs {
     /// most significant first, from their next encryption start.
     #[arg(long, value_parser = parse_key, requires = "follow_connections")]
     ltk: Option<[u8; 16]>,
-    /// PHY.
-    #[arg(long, value_enum, default_value_t = Phy::Le1m)]
+    /// PHY: `1m`, `2m` or `coded`.
+    #[arg(long, value_parser = parse_phy, default_value = "1m")]
     phy: Phy,
-    /// Access address to listen for.
-    #[arg(long, value_parser = parse_u32, default_value = "0x8e89bed6")]
-    access_address: u32,
-    /// CRC initial value.
-    #[arg(long, value_parser = parse_u32, default_value = "0x555555")]
-    crc_init: u32,
     /// Stay on --channel rather than following extended advertising to its
     /// secondary channel packets.
     #[arg(long)]
@@ -109,7 +102,7 @@ pub struct BleArgs {
     /// go by the ADI of one with. Up to 8; with --follow-connections, only
     /// their connections are followed.
     #[arg(long = "address", value_name = "ADDRESS_OR_IRK", value_parser = parse_identity)]
-    addresses: Vec<BleTarget>,
+    addresses: Vec<Identity>,
     /// Keep only advertising channel packets of these PDU types, comma
     /// separated, as ADV_IND,SCAN_RSP,CONNECT_IND; secondary channel ones are
     /// AUX_ADV_IND, AUX_CHAIN_IND, AUX_SCAN_REQ, AUX_SCAN_RSP, AUX_CONNECT_REQ
@@ -130,41 +123,19 @@ pub struct Ieee802154Args {
     output: Output,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum Phy {
-    #[value(name = "1m")]
-    Le1m,
-    #[value(name = "2m")]
-    Le2m,
-    Coded,
-}
-
 impl BleArgs {
-    fn rx(&self) -> Result<BleRx> {
-        let advertising = self.access_address == BleRx::ADVERTISING_ACCESS_ADDRESS;
-        if self.channel.is_none() && !advertising {
-            anyhow::bail!("--access-address other than advertising needs --channel");
-        }
+    /// The capture asked for.
+    pub fn target(&self) -> Result<Target> {
         let target = match (self.target, self.irk) {
-            (Some(address), _) => Some(BleTarget::Address(address)),
-            (_, Some(irk)) => Some(BleTarget::Irk(irk)),
+            (Some(address), _) => Some(Identity::Address(address)),
+            (_, Some(irk)) => Some(Identity::Irk(irk)),
             (None, None) => None,
         };
-        if target.is_some() && !advertising {
-            anyhow::bail!("--target and --irk are for the advertising access address");
-        }
         let mut rx = BleRx {
             channel: self.channel.unwrap_or(37),
-            phy: match self.phy {
-                Phy::Le1m => BlePhy::Le1M,
-                Phy::Le2m => BlePhy::Le2M,
-                Phy::Coded => BlePhy::LeCoded,
-            },
-            access_address: self.access_address,
-            crc_init: self.crc_init & 0xff_ffff,
-            // AuxPtr and CONNECT_IND only exist in advertising PDUs.
-            follow_aux: !self.no_aux && advertising,
-            follow_connections: self.follow_connections && advertising,
+            phy: self.phy,
+            follow_aux: !self.no_aux,
+            follow_connections: self.follow_connections,
             hop_dwell_ms: if self.channel.is_none() && target.is_none() {
                 self.dwell
             } else {
@@ -175,35 +146,35 @@ impl BleArgs {
             bad_crc: self.output.bad_crc,
             min_rssi_dbm: self.output.min_rssi.unwrap_or(i8::MIN),
             antenna: self.output.antenna,
-            ..BleRx::advertising(0, BlePhy::Le1M)
+            ..BleRx::advertising(0, Phy::Le1M)
         };
-        set_ble_filters(&mut rx, &self.addresses, &self.types)?;
-        Ok(rx)
+        if self.addresses.len() > MAX_IDENTITIES {
+            bail!("at most {} addresses and IRKs", MAX_IDENTITIES);
+        }
+        for (slot, &address) in rx.addresses.iter_mut().zip(&self.addresses) {
+            *slot = Some(address);
+        }
+        if !self.types.is_empty() {
+            rx.adv_kinds = self.types.iter().fold(0, |bits, k| bits | k.bit());
+        }
+        let connects = AdvKind::ConnectInd.bit() | AdvKind::AuxConnectReq.bit();
+        if rx.follow_connections && rx.adv_kinds & connects == 0 {
+            bail!("following connections needs CONNECT_IND or AUX_CONNECT_REQ among the PDU types");
+        }
+        Ok(Target::Ble(rx))
     }
 }
 
-/// Keep only advertising channel packets carrying one of `addresses` and
-/// of one of `kinds`; none means any.
-pub fn set_ble_filters(rx: &mut BleRx, addresses: &[BleTarget], kinds: &[AdvKind]) -> Result<()> {
-    if addresses.len() > BleRx::MAX_ADDRESSES {
-        bail!("at most {} addresses and IRKs", BleRx::MAX_ADDRESSES);
+impl Ieee802154Args {
+    /// The capture asked for.
+    pub fn target(&self) -> Target {
+        Target::Ieee802154(Ieee802154Rx {
+            bad_fcs: self.output.bad_crc,
+            min_rssi_dbm: self.output.min_rssi.unwrap_or(i8::MIN),
+            antenna: self.output.antenna,
+            ..Ieee802154Rx::new(self.channel)
+        })
     }
-    if rx.access_address != BleRx::ADVERTISING_ACCESS_ADDRESS
-        && !(addresses.is_empty() && kinds.is_empty())
-    {
-        bail!("address and PDU type filters are for the advertising access address");
-    }
-    for (slot, &address) in rx.addresses.iter_mut().zip(addresses) {
-        *slot = Some(address);
-    }
-    if !kinds.is_empty() {
-        rx.adv_kinds = kinds.iter().fold(0, |bits, k| bits | k.bit());
-    }
-    let connects = AdvKind::ConnectInd.bit() | AdvKind::AuxConnectReq.bit();
-    if rx.follow_connections && rx.adv_kinds & connects == 0 {
-        bail!("following connections needs CONNECT_IND or AUX_CONNECT_REQ among the PDU types");
-    }
-    Ok(())
 }
 
 /// The pcapng interface description's account of the filters.
@@ -224,19 +195,19 @@ fn describe_filters(bad_crc: bool, min_rssi_dbm: i8, rx: Option<&BleRx>) -> Stri
         .iter()
         .flatten()
         .map(|a| match *a {
-            BleTarget::Address(bytes) => sniff_ble::Address {
+            Identity::Address(bytes) => sniff_ble::Address {
                 bytes,
                 random: false,
             }
             .to_string(),
             // Not the key itself: captures get shared.
-            BleTarget::Irk(_) => "an IRK's".into(),
+            Identity::Irk(_) => "an IRK's".into(),
         })
         .collect();
     if !addresses.is_empty() {
         let _ = write!(out, ", only addresses {}", addresses.join(", "));
     }
-    if rx.adv_kinds & AdvFilter::ALL_KINDS != AdvFilter::ALL_KINDS {
+    if rx.adv_kinds != AdvFilter::ALL_KINDS {
         let kinds: Vec<_> = AdvKind::ALL
             .iter()
             .filter(|k| rx.adv_kinds & k.bit() != 0)
@@ -259,10 +230,10 @@ impl Target {
     pub fn describe(&self) -> String {
         let mut out = match self {
             Target::Ble(rx) => format!(
-                "BLE {}, {:?}, access address 0x{:08x}, CRC init 0x{:06x}{}{}{}",
+                "BLE {}, {:?}{}{}{}",
                 if let Some(target) = rx.target {
                     match target {
-                        BleTarget::Address(bytes) => format!(
+                        Identity::Address(bytes) => format!(
                             "channels 37, 38 and 39 following advertiser {}",
                             sniff_ble::Address {
                                 bytes,
@@ -270,7 +241,7 @@ impl Target {
                             }
                         ),
                         // Not the key itself: captures get shared.
-                        BleTarget::Irk(_) => {
+                        Identity::Irk(_) => {
                             "channels 37, 38 and 39 following the advertiser of an IRK".into()
                         }
                     }
@@ -287,8 +258,6 @@ impl Target {
                     )
                 },
                 rx.phy,
-                rx.access_address,
-                rx.crc_init,
                 match (rx.follow_aux, rx.follow_connections) {
                     (true, true) => ", following AuxPtr and connections",
                     (true, false) => ", following AuxPtr",
@@ -325,7 +294,7 @@ impl Target {
         }
     }
 
-    fn start(&self, device: &mut Device) -> Result<(), sniff_host::device::Error> {
+    fn start(&self, device: &mut Device) -> Result<(), crate::device::Error> {
         match self {
             Target::Ble(rx) => device.start_ble(rx),
             Target::Ieee802154(rx) => device.start_ieee802154(rx),
@@ -438,21 +407,12 @@ pub fn stream(
 
 /// `capture ble`: run until Ctrl-C.
 pub fn ble(dongle: &Dongle, args: &BleArgs) -> Result<()> {
-    run(dongle, &Target::Ble(args.rx()?), &args.output)
+    run(dongle, &args.target()?, &args.output)
 }
 
 /// `capture 802154`: run until Ctrl-C.
 pub fn ieee802154(dongle: &Dongle, args: &Ieee802154Args) -> Result<()> {
-    run(
-        dongle,
-        &Target::Ieee802154(Ieee802154Rx {
-            bad_fcs: args.output.bad_crc,
-            min_rssi_dbm: args.output.min_rssi.unwrap_or(i8::MIN),
-            antenna: args.output.antenna,
-            ..Ieee802154Rx::new(args.channel)
-        }),
-        &args.output,
-    )
+    run(dongle, &args.target(), &args.output)
 }
 
 fn run(dongle: &Dongle, target: &Target, args: &Output) -> Result<()> {
@@ -506,7 +466,6 @@ fn run(dongle: &Dongle, target: &Target, args: &Output) -> Result<()> {
 pub struct PcapSink<W: Write> {
     writer: pcap::Writer<W>,
     id: u32,
-    aux: AuxTypes,
 }
 
 impl<W: Write> PcapSink<W> {
@@ -518,38 +477,17 @@ impl<W: Write> PcapSink<W> {
         };
         let mut writer = pcap::Writer::new(out)?;
         let id = writer.interface(linktype, "mai-sniff", &target.describe(), snaplen)?;
-        Ok(Self {
-            writer,
-            id,
-            aux: AuxTypes::default(),
-        })
+        Ok(Self { writer, id })
     }
 
     /// Append `packet` at wall-clock time `wall_ns`.
     pub fn write(&mut self, packet: &Packet<'_>, wall_ns: u64) -> io::Result<()> {
         let record = match packet {
-            Packet::Ble(p) => pcap::btle_rf(p, aux_type(&mut self.aux, p)),
+            Packet::Ble(p) => pcap::btle_rf(p),
             Packet::Ieee802154(p) => pcap::wpan_tap(p),
         };
         self.writer.packet(self.id, wall_ns, &record)
     }
-}
-
-/// The type of `packet` if it is a secondary channel PDU of the ADV_EXT_IND
-/// type, as far as the packets before it tell; feed every packet in order.
-fn aux_type(types: &mut AuxTypes, packet: &BlePacket<'_>) -> Option<AuxPduType> {
-    if !packet.crc_ok || packet.access_address != BleRx::ADVERTISING_ACCESS_ADDRESS {
-        return None;
-    }
-    let pdu = &packet.pdu_and_crc[..packet.pdu_and_crc.len().saturating_sub(3)];
-    let adv = AdvPdu::parse(pdu)?;
-    let (phy, s8) = match packet.phy {
-        BleRxPhy::Le1M => (sniff_ble::Phy::Le1M, false),
-        BleRxPhy::Le2M => (sniff_ble::Phy::Le2M, false),
-        BleRxPhy::LeCodedS8 => (sniff_ble::Phy::LeCoded, true),
-        BleRxPhy::LeCodedS2 => (sniff_ble::Phy::LeCoded, false),
-    };
-    types.on_packet(&adv, packet.channel, phy, s8, packet.timestamp_ns)
 }
 
 /// One line per packet: time, channel, signal, then a summary.
@@ -560,7 +498,6 @@ pub struct Lines {
     encryption: Encryption,
     /// A PDU of the connection was decrypted.
     decrypting: bool,
-    aux: AuxTypes,
 }
 
 fn ieee802154_line(t: f64, packet: &Ieee802154Packet<'_>) -> String {
@@ -605,11 +542,11 @@ fn or_dash(s: &str) -> &str {
 }
 
 /// Append a data channel PDU's summary to `out`.
-fn data_line(out: &mut String, direction: BleDirection, pdu: &[u8], plain: bool) {
+fn data_line(out: &mut String, direction: Direction, pdu: &[u8], plain: bool) {
     out.push_str(match direction {
-        BleDirection::Unknown => "  ?>?",
-        BleDirection::CentralToPeripheral => "  C>P",
-        BleDirection::PeripheralToCentral => "  P>C",
+        Direction::Unknown => "  ?>?",
+        Direction::CentralToPeripheral => "  C>P",
+        Direction::PeripheralToCentral => "  P>C",
     });
     let Some(d) = DataPdu::parse(pdu) else {
         out.push_str(" (short)");
@@ -695,12 +632,12 @@ impl Lines {
         };
         // The firmware's view, once it has keys, also covers pauses.
         match packet.crypt {
-            BleCrypt::Decrypted => {
+            Crypt::Decrypted => {
                 self.decrypting = true;
                 true
             }
-            BleCrypt::Encrypted => false,
-            BleCrypt::Plain => self.decrypting || tracked,
+            Crypt::Encrypted => false,
+            Crypt::Plain => self.decrypting || tracked,
         }
     }
 
@@ -710,29 +647,28 @@ impl Lines {
             packet.channel, packet.rssi_dbm
         );
         match packet.phy {
-            BleRxPhy::Le1M => {}
-            BleRxPhy::Le2M => out.push_str(" 2M"),
-            BleRxPhy::LeCodedS8 => out.push_str(" S8"),
-            BleRxPhy::LeCodedS2 => out.push_str(" S2"),
+            RxPhy::Le1M => {}
+            RxPhy::Le2M => out.push_str(" 2M"),
+            RxPhy::LeCodedS8 => out.push_str(" S8"),
+            RxPhy::LeCodedS2 => out.push_str(" S2"),
         }
         if !packet.crc_ok {
             out.push_str(" CRC!");
         }
         let pdu = &packet.pdu_and_crc[..packet.pdu_and_crc.len().saturating_sub(3)];
-        if packet.access_address != BleRx::ADVERTISING_ACCESS_ADDRESS {
+        if packet.access_address != ADVERTISING_ACCESS_ADDRESS {
             let plain = self.plain(packet, pdu);
             data_line(&mut out, packet.direction, pdu, plain);
-            if packet.crypt == BleCrypt::Decrypted {
+            if packet.crypt == Crypt::Decrypted {
                 out.push_str("  (decrypted)");
             }
             return out;
         }
-        let aux = aux_type(&mut self.aux, packet);
         let Some(adv) = AdvPdu::parse(pdu) else {
             out.push_str("  (empty)");
             return out;
         };
-        let name = AdvKind::of(&adv, packet.channel, aux).map_or("reserved", AdvKind::name);
+        let name = packet.kind.map_or("reserved", AdvKind::name);
         let _ = write!(out, "  {name:<15}");
         if let Some(a) = adv.adv_address() {
             let _ = write!(out, " {a}{}", if a.random { "r" } else { " " });
@@ -759,10 +695,10 @@ impl Lines {
             }
             if let Some(aux) = ext.header.aux_ptr {
                 let phy = match aux.phy {
-                    AuxPhy::Le1M => "1M",
-                    AuxPhy::Le2M => "2M",
-                    AuxPhy::LeCoded => "coded",
-                    AuxPhy::Reserved(_) => "?",
+                    Some(Phy::Le1M) => "1M",
+                    Some(Phy::Le2M) => "2M",
+                    Some(Phy::LeCoded) => "coded",
+                    None => "?",
                 };
                 let _ = write!(out, " aux ch{} {phy} +{}us", aux.channel, aux.offset_us);
             }
