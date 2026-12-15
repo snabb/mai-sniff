@@ -18,6 +18,7 @@ runs:
       run: | # zizmor: ignore[github-env]
         version=$(clang -dumpversion | cut -d. -f1)
         sudo apt-get update
-        sudo apt-get install --yes gcc-arm-none-eabi libnewlib-arm-none-eabi "libclang-$version-dev"
+        # Recommended packages add the ARM C++ library, 487 MB and unused.
+        sudo apt-get install --yes --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi "libclang-$version-dev"
         echo "CLANG_PATH=$(command -v clang)" >> "$GITHUB_ENV"
         echo "LIBCLANG_PATH=/usr/lib/llvm-$version/lib" >> "$GITHUB_ENV"

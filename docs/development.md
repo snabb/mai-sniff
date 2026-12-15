@@ -15,7 +15,7 @@ Besides Rust, all firmware needs `arm-none-eabi-gcc` with newlib, and libclang.
 On Debian and Ubuntu:
 
 ```sh
-sudo apt install gcc-arm-none-eabi libnewlib-arm-none-eabi libclang-dev
+sudo apt install --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi libclang-dev
 rustup target add thumbv7em-none-eabihf thumbv8m.main-none-eabihf
 ```
 
@@ -123,8 +123,19 @@ decryption on the air, with two Bluetooth adapters as the devices.
 | Files | Regenerate when | With |
 |---|---|---|
 | `THIRD_PARTY_NOTICES.md`, crate section | any `Cargo.lock` changes; CI fails if it is stale | `uv run tools/gen-notices.py` |
-| `boards/<board>/generated/` (TI) | the board's `.syscfg` file changes | `tools/gen-board-config.sh <board directory>`, which needs TI's SysConfig; see the script |
+| `boards/<board>/generated/` (TI) | the board's `.syscfg` file changes | `tools/gen-board-config.sh <board directory>`; see below |
 | `firmware/targets/efr32xg24/config/` | the SDK or its components change | Silicon Labs' `slc` tool; not scripted |
+
+`tools/gen-board-config.sh` needs TI's
+[SysConfig](https://www.ti.com/tool/SYSCONFIG), and more of the SimpleLink SDK
+than the build does:
+
+```sh
+git -C "$SIMPLELINK_SDK_DIR" sparse-checkout add source/ti/devices/.meta \
+    source/ti/devices/radioconfig source/ti/boards/.meta
+SYSCONFIG=/path/to/sysconfig_cli.sh tools/gen-board-config.sh \
+    firmware/targets/cc13x2-cc26x2/boards/zbdongle-p
+```
 
 ## Adding a board
 
