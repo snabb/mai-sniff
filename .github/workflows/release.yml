@@ -57,7 +57,7 @@ jobs:
           if [ "$GBL" = true ]; then
             cargo run --release --locked -p mai-sniff -- gbl --board "$BOARD" "$elf" "$name/mai-sniff-$BOARD.gbl"
           fi
-          cp README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$name/"
+          cp -r README.md docs LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$name/"
           tar -czf "$name.tar.gz" "$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -93,7 +93,7 @@ jobs:
           name="mai-sniff-$GITHUB_REF_NAME-${{ matrix.target }}"
           mkdir "$name"
           cp target/${{ matrix.target }}/release/mai-sniff "$name/"
-          cp README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$name/"
+          cp -r README.md docs LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$name/"
           tar -czf "$name.tar.gz" "$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
