@@ -129,7 +129,9 @@ a summary. `2M`, `S2` or `S8` after the signal strength is the PHY, if not 1M.
 peripheral, `P>C` the other way.
 
 The last line counts packets received with good and bad CRCs, dropped because
-the dongle could not send them fast enough, and left out by filters.
+the dongle could not send them fast enough, and left out by filters. The dongle
+reports these counts once a second, so they can be slightly behind the number of
+packets shown.
 
 ## Filters
 
@@ -244,6 +246,7 @@ owner @{HOME}/.local/bin/mai-sniff mrix,
 /dev/serial/by-id/ r,
 /dev/ttyUSB[0-9]* rwk,
 /dev/ttyACM[0-9]* rwk,
+owner @{HOME}/.config/wireshark/{,**} r,
 ```
 
 and reload the profile:
@@ -253,4 +256,5 @@ sudo apparmor_parser -r /etc/apparmor.d/tshark
 ```
 
 The second rule must name the file that the link in the extcap directory points
-to.
+to. The last one lets `tshark` read your Wireshark settings, such as Zigbee
+keys.
